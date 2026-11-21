@@ -3,6 +3,7 @@ using Futo.PlatformPlayer.States;
 using Grayjay.ClientServer;
 using Grayjay.ClientServer.Controllers;
 using Grayjay.ClientServer.States;
+using Grayjay.ClientServer.Settings;
 using Grayjay.ClientServer.Store;
 using Grayjay.Engine;
 using System.Linq;
@@ -21,6 +22,7 @@ namespace Grayjay.Desktop.POC.Port.States
             .Load();
 
         private static Dictionary<string, bool> _hasUpdates = new Dictionary<string, bool>();
+        private static Dictionary<string, PluginConfig> _availableUpdates = new();
 
 
         public static event Action<PluginDescriptor, bool> OnPluginSettingsChanged;
@@ -53,12 +55,18 @@ namespace Grayjay.Desktop.POC.Port.States
                     }
                 }
                 var config = PluginConfig.FromUrl(plugin.SourceUrl);
-                if (config.Version > plugin.Version) {
+                if (config.ID != plugin.ID)
+                    throw new InvalidDataException("Update config has a different plugin ID");
+                config.SourceUrl = plugin.SourceUrl;
+                var hasUpdate = config.Version > plugin.Version;
+                lock (_hasUpdates)
+                {
+                    _hasUpdates[plugin.ID] = hasUpdate;
+                    if (hasUpdate) _availableUpdates[plugin.ID] = config;
+                    else _availableUpdates.Remove(plugin.ID);
+                }
+                if (hasUpdate) {
                     Logger.i(nameof(StatePlugins), $"New update found for [{config.Name}] ({plugin.Version}=>{config.Version})");
-                    lock (_hasUpdates)
-                    {
-                        _hasUpdates[config.ID] = true;
-                    }
                     return true;
                 }
                 return false;
@@ -69,14 +77,62 @@ namespace Grayjay.Desktop.POC.Port.States
                 return false;
             }
         }
-        public static Task CheckForUpdates()
+        public static async Task CheckForUpdates()
         {
-            var clients = StatePlatform.GetEnabledClients();
+            var clients = StatePlatform.GetEnabledClients()
+                .Where(client => client.ID != StateDeveloper.DEV_ID && client.Descriptor.AppSettings.CheckForUpdate).ToList();
 
-            return Task.WhenAll(clients.Select(async (client) =>
+            var installed = await Task.WhenAll(clients.Select(client =>
+                StateApp.ThreadPool.Run<bool>(() =>
+                {
+                    if (!CheckForUpdate(client.Config)) return false;
+                    PluginConfig? update;
+                    lock (_hasUpdates) _availableUpdates.TryGetValue(client.Config.ID, out update);
+                    return update != null && TryAutoUpdatePlugin(client.Config.ID, update);
+                })));
+
+            if (installed.Any(updated => updated))
             {
-                await StateApp.ThreadPool.Run<bool>(() => CheckForUpdate(client.Config));
-            }));
+                for (var i = 0; i < clients.Count; i++)
+                {
+                    if (!installed[i]) continue;
+                    await StatePlatform.UpdateAvailableClient(clients[i].Config.ID);
+                    var config = GetPlugin(clients[i].Config.ID)?.Config;
+                    if (config == null) continue;
+                    if (GrayjaySettings.Instance.Notifications.PluginUpdates)
+                        StateUI.Toast($"Updated [{config.Name}] to version {config.Version}");
+                    if (GrayjayServer.Instance != null)
+                        StateWebsocket.PluginChanged(config.ID);
+                }
+            }
+        }
+
+        private static bool TryAutoUpdatePlugin(string id, PluginConfig update)
+        {
+            var descriptor = GetPlugin(id);
+            if (descriptor?.AppSettings.AutomaticUpdate != true) return false;
+            try
+            {
+                using var http = new HttpClient() { Timeout = TimeSpan.FromSeconds(15) };
+                var script = http.GetStringAsync(update.AbsoluteScriptUrl).GetAwaiter().GetResult();
+                if (string.IsNullOrEmpty(script)) return false;
+                lock (_pluginScripts)
+                {
+                    descriptor = GetPlugin(id);
+                    if (descriptor?.AppSettings.CheckForUpdate != true || !descriptor.AppSettings.AutomaticUpdate ||
+                        descriptor.Config.SourceUrl != update.SourceUrl ||
+                        !descriptor.Config.IsLowRiskUpdate(GetPluginScript(id), update, script))
+                        return false;
+                    InstallPlugin(update, script, false);
+                }
+                Logger.i(nameof(StatePlugins), $"Automatically updated [{update.Name}] to version {update.Version}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.w(nameof(StatePlugins), $"Automatic update for [{update.Name}] failed; leaving the update available for review", ex);
+                return false;
+            }
         }
         public static bool HasUpdate(string pluginId)
         {
@@ -87,7 +143,7 @@ namespace Grayjay.Desktop.POC.Port.States
         }
         public static List<PluginConfig> GetKnownPluginUpdates()
         {
-            return _plugins.GetObjects().Where(x => HasUpdate(x.Config.ID)).Select(x => x.Config).ToList();
+            lock (_hasUpdates) return _availableUpdates.Values.ToList();
         } 
 
         public static void ReloadPluginFile()
@@ -264,6 +320,11 @@ namespace Grayjay.Desktop.POC.Port.States
             _pluginScripts.Write(descriptor.Config.ID, script);
             _plugins.Save(descriptor);
             RegisterDescriptor(descriptor);
+            lock (_hasUpdates)
+            {
+                _hasUpdates[config.ID] = false;
+                _availableUpdates.Remove(config.ID);
+            }
             return descriptor;
         }
 
@@ -296,6 +357,11 @@ namespace Grayjay.Desktop.POC.Port.States
                     {
                         _plugins.Delete(plugin);
                         _pluginScripts.Delete(plugin.Config.ID);
+                        lock (_hasUpdates)
+                        {
+                            _hasUpdates.Remove(id);
+                            _availableUpdates.Remove(id);
+                        }
                     }
                 }
             }
