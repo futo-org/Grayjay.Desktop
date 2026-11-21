@@ -3,7 +3,6 @@ using Futo.PlatformPlayer.States;
 using Grayjay.ClientServer;
 using Grayjay.ClientServer.Controllers;
 using Grayjay.ClientServer.States;
-using Grayjay.ClientServer.Settings;
 using Grayjay.ClientServer.Store;
 using Grayjay.Engine;
 using System.Linq;
@@ -99,8 +98,6 @@ namespace Grayjay.Desktop.POC.Port.States
                     await StatePlatform.UpdateAvailableClient(clients[i].Config.ID);
                     var config = GetPlugin(clients[i].Config.ID)?.Config;
                     if (config == null) continue;
-                    if (GrayjaySettings.Instance.Notifications.PluginUpdates)
-                        StateUI.Toast($"Updated [{config.Name}] to version {config.Version}");
                     if (GrayjayServer.Instance != null)
                         StateWebsocket.PluginChanged(config.ID);
                 }

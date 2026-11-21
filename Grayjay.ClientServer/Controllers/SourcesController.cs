@@ -72,7 +72,6 @@ namespace Grayjay.ClientServer.Controllers
                     var config = StatePlugins.GetPlugin(id);
                     if (config?.AppSettings.CheckForUpdate == true && StatePlugins.CheckForUpdate(config.Config, false))
                     {
-                        StateUI.Toast($"Update available for [{config.Config.Name}]");
                         StateWebsocket.PluginChanged(config.Config.ID);
                     }
                 }
