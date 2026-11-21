@@ -36,7 +36,7 @@ export interface UmpInfo {
     preferredVideoHeight?: number;
 }
 
-export type UmpErrorKind = "reload" | "blocked" | "substituted" | "unsupported" | "error";
+export type UmpErrorKind = "attestation" | "reload" | "blocked" | "substituted" | "unsupported" | "error";
 
 export interface UmpPlayerCallbacks {
     onError?: (message: string, fatal: boolean, kind: UmpErrorKind) => void;
@@ -111,6 +111,7 @@ class TrackLoader {
     private wake?: () => void;
     private transientErrors = 0;
     private running = false;
+    private suspended = false;
     hasAppended = false;
     ended = false;
 
@@ -140,6 +141,13 @@ class TrackLoader {
         this.ended = false;
         this.hasAppended = false;
         this.transientErrors = 0;
+        this.suspended = false;
+        this.poke();
+    }
+
+    suspend() {
+        this.suspended = true;
+        this.abort.abort();
         this.poke();
     }
 
@@ -185,8 +193,9 @@ class TrackLoader {
     async run() {
         this.running = true;
         while (this.running && !this.player.destroyed) {
+            const signal = this.abort.signal;
             try {
-                if (this.ended || !this.sourceBuffer) {
+                if (this.suspended || this.ended || !this.sourceBuffer) {
                     await this.waitForPoke(IDLE_POLL_MS * 4);
                     continue;
                 }
@@ -209,10 +218,11 @@ class TrackLoader {
                     this.loadS = current;
                 }
 
-                await this.loadNext(this.abort.signal);
+                await this.loadNext(signal);
+                if (signal.aborted) continue;
                 this.transientErrors = 0;
             } catch (e: any) {
-                if (isAbort(e) || this.player.destroyed || !this.running)
+                if (signal.aborted || isAbort(e) || this.player.destroyed || !this.running)
                     continue;
                 if (e instanceof UmpFatalError) {
                     this.player.fail(e.message, e.kind);
@@ -332,6 +342,9 @@ export class UmpPlayer {
     private activeCues = new Map<TextTrackCue, string>();
     private failed = false;
     private configured = false;
+    private seekSerial: Promise<void> = Promise.resolve();
+    private seekVersion = 0;
+    private seekPending = false;
     private readonly onSeekingHandler = () => this.onSeeking();
     private readonly onTimeUpdateHandler = () => this.loaders.forEach(x => x.poke());
     private readonly onWaitingHandler = () => this.jumpGap();
@@ -599,18 +612,31 @@ export class UmpPlayer {
     private onSeeking() {
         if (this.destroyed || this.loaders.length === 0) return;
         const target = this.video.currentTime;
-        if (this.loaders.every(x => !x.hasAppended && Math.abs(x.loadPositionS - target) < 1))
+        if (!this.seekPending && this.loaders.every(x => !x.hasAppended && Math.abs(x.loadPositionS - target) < 1))
             return;
         const allBuffered = this.loaders.every(x => x.hasBuffered(target));
-        if (allBuffered) {
+        if (allBuffered && !this.seekPending) {
             this.loaders.forEach(x => x.poke());
             return;
         }
-        this.fetch(`/Ump/Seek?id=${this.id}&ms=${Math.floor(target * 1000)}`, undefined, { method: "POST" }).catch((e) => {
-            if (e instanceof UmpFatalError) this.fail(e.message, e.kind);
-        });
+        const version = ++this.seekVersion;
+        this.seekPending = true;
         for (const loader of this.loaders)
-            loader.reset(target);
+            loader.suspend();
+
+        this.seekSerial = this.seekSerial.then(async () => {
+            if (this.destroyed || this.failed || version !== this.seekVersion) return;
+            const resp = await this.fetch(`/Ump/Seek?id=${this.id}&ms=${Math.floor(target * 1000)}`, undefined, { method: "POST" });
+            if (!resp.ok) throw new Error(`UMP seek failed with HTTP ${resp.status}`);
+            if (this.destroyed || this.failed || version !== this.seekVersion) return;
+            this.seekPending = false;
+            for (const loader of this.loaders)
+                loader.reset(target);
+        }).catch((e) => {
+            if (this.destroyed || version !== this.seekVersion) return;
+            if (e instanceof UmpFatalError) this.fail(e.message, e.kind);
+            else this.fail(e?.message ?? String(e), "error");
+        });
     }
 
     async setVideoFormat(key?: string) {

@@ -117,6 +117,9 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     let position: Duration | undefined = undefined;
     let errorCounter: number = 0;
     let licenseConflictReloaded = false;
+    let attestationReloaded = false;
+    let freshClientForUrl: string | undefined;
+    let preserveUmpSelection = false;
     const video = useVideo();
     const focus = useFocus()!;
     const casting = useCasting()!;
@@ -149,10 +152,12 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             return undefined;
         }
 
-        const preloaded = video?.actions.takePreloadedVideoLoad(url);
+        const freshClient = freshClientForUrl === url;
+        if (freshClient) freshClientForUrl = undefined;
+        const preloaded = freshClient ? undefined : video?.actions.takePreloadedVideoLoad(url);
         try {
             return await UIOverlay.catchDialogExceptions(async ()=>{
-                const result = preloaded ?? await DetailsBackend.videoLoad(url);
+                const result = preloaded ?? await DetailsBackend.videoLoad(url, undefined, freshClient);
                 if (result.superseded) {
                     // A newer load or a close owns the view now.
                     return undefined;
@@ -252,8 +257,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     createEffect(on(videoSourceKey$, () => {
         setUmpVideoFormats([]);
         setUmpAudioFormats([]);
-        setUmpVideoKey(undefined);
-        setUmpAudioKey(undefined);
+        if (!preserveUmpSelection) {
+            setUmpVideoKey(undefined);
+            setUmpAudioKey(undefined);
+        } else if (videoSource$()?.url) preserveUmpSelection = false;
         setUmpActiveVideo(undefined);
         setUmpActiveAudio(undefined);
         setDashTracks({ representations: [], audioTracks: [] });
@@ -279,6 +286,11 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         console.info("Reset error counter because video source changed", { url, errorCounter });
         errorCounter = 0;
         licenseConflictReloaded = false;
+        attestationReloaded = false;
+        freshClientForUrl = undefined;
+        preserveUmpSelection = false;
+        setUmpVideoKey(undefined);
+        setUmpAudioKey(undefined);
         // A reload resumes at this position, so it must not carry over from the previous video.
         position = undefined;
     }));
@@ -466,12 +478,23 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         console.info("Error counter", { errorCounter });
 
         const reloadMedia = () => {
-            video?.actions.setStartTime(position);
+            if (kind === "ump-attestation") {
+                freshClientForUrl = currentVideoUrl$();
+                preserveUmpSelection = true;
+            }
+            const resumePosition = kind === "ump-attestation" ? videoPlayerViewHandle$()?.getPosition() ?? position : position;
+            video?.actions.setStartTime(resumePosition);
             videoLoadedResource.mutate(undefined);
             videoLoadedResource.refetch();
         };
 
-        if (reloadable && kind === "drm-license") {
+        if (kind === "ump-attestation") {
+            if (!attestationReloaded) {
+                attestationReloaded = true;
+                reloadMedia();
+                return;
+            }
+        } else if (reloadable && kind === "drm-license") {
             // Once per video: errorCounter resets when the unencrypted lead plays, so a lasting 409 would loop.
             if (!licenseConflictReloaded) {
                 licenseConflictReloaded = true;
@@ -487,7 +510,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
         const nvi = nextVideoIndex();
         const isDrmError = kind === "drm-license" || kind === "drm" || kind === "drm-unsupported";
-        const stopAndAsk = nvi === undefined || isDrmError;
+        const stopAndAsk = nvi === undefined || isDrmError || kind === "ump-attestation";
         if (stopAndAsk) {
             console.error("Playback error: " + error, { errorCounter, kind });
             exitFullscreen();

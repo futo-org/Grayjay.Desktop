@@ -101,6 +101,7 @@ namespace Grayjay.ClientServer.Controllers
                 return null;
             var kind = error switch
             {
+                SabrAttestationException => "attestation",
                 SabrBlockedException => "blocked",
                 SabrReloadRequiredException => "reload",
                 SabrFormatSubstitutedException => "substituted",
@@ -241,6 +242,7 @@ namespace Grayjay.ClientServer.Controllers
                     {
                         var bySeq = b.Get(seq.Value);
                         if (bySeq != null) return (f, bySeq);
+                        continue;
                     }
                     var covering = b.FirstCovering(loadUs);
                     if (covering != null && covering.StartUs <= loadUs + COVER_SLACK_US) return (f, covering);

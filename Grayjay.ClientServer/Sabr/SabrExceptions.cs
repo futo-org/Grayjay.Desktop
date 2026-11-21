@@ -10,6 +10,11 @@ namespace Grayjay.ClientServer.Sabr
         public SabrBlockedException(string message) : base(message) { }
     }
 
+    public class SabrAttestationException : SabrBlockedException
+    {
+        public SabrAttestationException() : base("po token rejected (attestation required)") { }
+    }
+
     public class SabrReloadRequiredException : SabrException
     {
         public SabrReloadRequiredException(string message) : base(message) { }

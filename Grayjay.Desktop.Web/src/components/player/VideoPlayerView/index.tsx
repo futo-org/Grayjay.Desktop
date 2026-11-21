@@ -47,7 +47,7 @@ const stringifyDashError = (error: unknown): string => {
     }
 };
 
-export type PlaybackErrorKind = "drm-license" | "drm" | "drm-unsupported" | "generic";
+export type PlaybackErrorKind = "ump-attestation" | "drm-license" | "drm" | "drm-unsupported" | "generic";
 
 type DashErrorPayload = {
     code?: number;
@@ -116,6 +116,7 @@ export type VideoPlayerViewHandle = {
     toggleMute: () => void;
     toggleFullscreen: () => void;
     seek(time: Duration): Promise<void>;
+    getPosition(): Duration | undefined;
 };
 
 function absoluteUrl(relativeUrl: string): string {
@@ -1447,7 +1448,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
 
                 if (mediaType === 'application/vnd.yt-ump') {
                     const player = new UmpPlayer(videoElement, sourceUrl, {
-                        onError: (message, fatal, kind) => onError(message, fatal, "generic", kind === "reload" || kind === "blocked"),
+                        onError: (message, fatal, kind) => onError(message, fatal, kind === "attestation" ? "ump-attestation" : "generic", kind === "reload" || kind === "blocked"),
                         onCueEnter: (id, text) => {
                             const subtitle = document.createElement("div");
                             subtitle.textContent = cueText(text);
@@ -1566,7 +1567,9 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         props.onReady?.({
             toggleFullscreen: toggleFullscreen,
             toggleMute: toggleVolume,
-            seek
+            seek,
+            getPosition: () => videoElement && Number.isFinite(videoElement.currentTime)
+                ? Duration.fromMillis(videoElement.currentTime * 1000) : undefined
         });
     });
 
