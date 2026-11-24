@@ -6,6 +6,7 @@ import { IPlatformContent } from "./models/content/IPlatformContent";
 import { IPlatformPostDetails } from "./models/content/IPlatformPostDetails";
 import { IChapter } from "./models/contentDetails/IChapter";
 import { IPlatformVideoDetails } from "./models/contentDetails/IPlatformVideoDetails";
+import { ISeekThumbnailResult } from "./models/contentDetails/ISeekThumbnail";
 import { IVideoDownload } from "./models/downloads/IVideoDownload";
 import { IVideoLocal } from "./models/downloads/IVideoLocal";
 import { Pager } from "./models/pagers/Pager";
@@ -71,6 +72,9 @@ export abstract class DetailsBackend {
     }
     static async getVideoChapters(url: string): Promise<IChapter[]> {
         return await Backend.GET("/details/getVideoChapters?url=" + encodeURIComponent(url));
+    }
+    static async getSeekThumbnail(url: string, positionMs: number): Promise<ISeekThumbnailResult | undefined> {
+        return await Backend.GET(`/details/GetSeekThumbnail?url=${encodeURIComponent(url)}&positionMs=${positionMs}`);
     }
 
     static async repliesLoad(commentId: string, replyId?: string): Promise<PagerResult<RefItem<ISerializedComment>>> {

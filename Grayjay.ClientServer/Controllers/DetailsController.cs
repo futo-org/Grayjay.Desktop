@@ -985,6 +985,27 @@ namespace Grayjay.ClientServer.Controllers
             return StatePlatform.GetContentChapters(url);
         }
 
+        [HttpGet]
+        public object? GetSeekThumbnail(string url, long positionMs)
+        {
+            var video = this.State().DetailsState.VideoLoaded;
+            if (video == null || video.Url != url)
+                return null;
+
+            try
+            {
+                var provider = video.GetSeekThumbnailProvider();
+                if (provider == null)
+                    return null;
+                return new { provider.ResolutionMs, Thumbnail = provider.GetThumbnail(positionMs) };
+            }
+            catch (Exception ex)
+            {
+                Logger.w(nameof(DetailsController), "Failed to get seek thumbnail", ex);
+                return null;
+            }
+        }
+
 
         [HttpGet]
         public IActionResult Download(string url, int videoIndex, int audioIndex)
