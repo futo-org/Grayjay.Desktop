@@ -118,6 +118,33 @@ namespace Grayjay.ClientServer.Controllers
                 }
             }
 
+            public FallbackSourceDescriptor? TryAppendFallbackSources(PlatformVideoDetails video, VideoDescriptor expectedSources,
+                VideoDescriptor fallback, int videoIndex, int audioIndex)
+            {
+                lock (_videoLoadsLock)
+                {
+                    if (_disposed || _latestVideoRequestId != _committedVideoRequestId ||
+                        !ReferenceEquals(VideoLoaded, video) || !ReferenceEquals(video.Video, expectedSources))
+                        return null;
+
+                    var videos = expectedSources.VideoSources ?? Array.Empty<IVideoSource>();
+                    var audios = (expectedSources as UnMuxedVideoDescriptor)?.AudioSources ?? Array.Empty<IAudioSource>();
+                    var fallbackAudios = (fallback as UnMuxedVideoDescriptor)?.AudioSources;
+                    // Keep existing indexes valid if a source selection changed while the plugin was working.
+                    VideoDescriptor combined = expectedSources is UnMuxedVideoDescriptor || fallback is UnMuxedVideoDescriptor
+                        ? new UnMuxedVideoDescriptor { AudioSources = audios.Concat(fallbackAudios ?? Array.Empty<IAudioSource>()).ToArray() }
+                        : new VideoDescriptor();
+                    combined.VideoSources = videos.Concat(fallback.VideoSources ?? Array.Empty<IVideoSource>()).ToArray();
+                    video.Video = combined;
+                    return new FallbackSourceDescriptor
+                    {
+                        Sources = combined,
+                        VideoIndex = videoIndex >= 0 ? videos.Length + videoIndex : -1,
+                        AudioIndex = audioIndex >= 0 ? audios.Length + audioIndex : -1
+                    };
+                }
+            }
+
             /// <summary>
             /// Applies a finished load only if no newer load, close or dispose happened since it began.
             /// On success the previous tracker is returned so the caller concludes it outside the lock.
@@ -2534,6 +2561,39 @@ namespace Grayjay.ClientServer.Controllers
         }
 
         [HttpGet]
+        public FallbackSourceDescriptor? SourceFallback(string url, int videoIndex, int audioIndex, bool videoIsLocal = false, bool audioIsLocal = false)
+        {
+            var state = this.State();
+            var video = EnsureVideoSelection(state, url);
+            var sources = video.Video;
+            var videoSource = videoIsLocal ? null : videoIndex == -999 ? video.Live : sources.VideoSources?.ElementAtOrDefault(videoIndex);
+            var audioSource = audioIsLocal ? null : (sources as UnMuxedVideoDescriptor)?.AudioSources?.ElementAtOrDefault(audioIndex);
+            var source = GetFallbackProvider(videoSource, audioSource);
+            var fallback = source?.GetFallbackSource();
+            if (fallback == null)
+                return null;
+
+            var (fallbackVideo, fallbackAudio) = SelectAutoSourcePair(
+                (fallback.VideoSources ?? Array.Empty<IVideoSource>()).ToList(),
+                (fallback as UnMuxedVideoDescriptor)?.AudioSources?.ToList(), StateWidevine.IsPlaybackAvailable,
+                GrayjaySettings.Instance.Playback.GetPreferredQualityPixelCount(), GrayjaySettings.Instance.Playback.GetPrimaryLanguage());
+            if (fallbackVideo < 0 && fallbackAudio < 0)
+                return null;
+
+            return state.DetailsState.TryAppendFallbackSources(video, sources, fallback, fallbackVideo, fallbackAudio);
+        }
+
+        public static JSSource? GetFallbackProvider(IVideoSource? video, IAudioSource? audio)
+            => new[] { video as JSSource, audio as JSSource }.FirstOrDefault(source => source?.HasFallbackSource == true);
+
+        public class FallbackSourceDescriptor
+        {
+            public VideoDescriptor Sources { get; set; }
+            public int VideoIndex { get; set; }
+            public int AudioIndex { get; set; }
+        }
+
+        [HttpGet]
         public async Task<IActionResult> SourceProxy(int videoIndex, int audioIndex, int subtitleIndex, bool videoIsLocal = false, bool audioIsLocal = false, bool subtitleIsLocal = false, string? tag = null, string? url = null)
         {
             var state = this.State();
@@ -2542,6 +2602,8 @@ namespace Grayjay.ClientServer.Controllers
             var descriptor = await GenerateSourceProxy(state, videoIndex, audioIndex, subtitleIndex, videoIsLocal, audioIsLocal, subtitleIsLocal, null, tag);
             if (!ReferenceEquals(video, state.DetailsState.VideoLoaded) || !ReferenceEquals(local, state.DetailsState.VideoLocal))
                 throw new BadHttpRequestException("Source selection is obsolete", StatusCodes.Status409Conflict);
+            var (sourceVideo, sourceAudio, _) = GetSources(state, videoIndex, audioIndex, subtitleIndex, videoIsLocal, audioIsLocal, subtitleIsLocal);
+            descriptor.HasFallbackSource = GetFallbackProvider(sourceVideo, sourceAudio) != null;
             return Ok(descriptor);
         }
         public static async Task<SourceDescriptor> GenerateSourceProxy(WindowState state, int videoIndex, int audioIndex, int subtitleIndex, bool videoIsLocal = false, bool audioIsLocal = false, bool subtitleIsLocal = false, ProxySettings? proxySettings = null, string? tag = null, bool forceReady = false)
@@ -3239,6 +3301,7 @@ namespace Grayjay.ClientServer.Controllers
             public int SubtitleIndex { get; set; }
             public bool SubtitleIsLocal { get; set; }
             public SourceDrm? Drm { get; set; }
+            public bool HasFallbackSource { get; set; }
 
             public SourceDescriptor() { }
             public SourceDescriptor(string url, string type, int videoIndex = -1, int audioIndex = -1, int subtitleIndex = -1, bool videoIsLocal = false, bool audioIsLocal = false, bool subtitleIsLocal = false)

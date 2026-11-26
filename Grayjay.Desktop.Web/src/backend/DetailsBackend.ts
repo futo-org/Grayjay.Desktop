@@ -104,6 +104,9 @@ export abstract class DetailsBackend {
     static async sourceAuto(url: string): Promise<ISourceDirectDescriptor> {
         return await Backend.GET(`/details/SourceAuto?url=${encodeURIComponent(url)}`) as ISourceDirectDescriptor;
     }
+    static async sourceFallback(url: string, videoIndex: number, audioIndex: number, videoIsLocal: boolean, audioIsLocal: boolean): Promise<ISourceFallbackResult | undefined> {
+        return await Backend.GET(`/details/SourceFallback?url=${encodeURIComponent(url)}&videoIndex=${videoIndex}&audioIndex=${audioIndex}&videoIsLocal=${videoIsLocal}&audioIsLocal=${audioIsLocal}`);
+    }
     static async sourceProxy(url: string, videoIndex: number, videoIsLocal: boolean, audioIndex: number, audioIsLocal: boolean, subtitleIndex: number, subtitleIsLocal: boolean, tag: string): Promise<ISourceDirectDescriptor> {
         return await Backend.GET(`/details/SourceProxy?url=${encodeURIComponent(url)}&videoIndex=${videoIndex}&audioIndex=${audioIndex}&subtitleIndex=${subtitleIndex}&videoIsLocal=${videoIsLocal}&audioIsLocal=${audioIsLocal}&subtitleIsLocal=${subtitleIsLocal}&tag=${encodeURIComponent(tag)}`) as ISourceDirectDescriptor;
     }
@@ -145,4 +148,11 @@ export interface ISourceDirectDescriptor {
     audioIsLocal?: boolean;
     subtitleIsLocal?: boolean;
     drm?: ISourceDrm;
+    hasFallbackSource?: boolean;
+}
+
+export interface ISourceFallbackResult {
+    sources: IPlatformVideoDetails["video"];
+    videoIndex: number;
+    audioIndex: number;
 }

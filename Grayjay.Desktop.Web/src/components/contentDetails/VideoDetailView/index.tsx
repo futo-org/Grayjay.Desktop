@@ -101,6 +101,7 @@ export interface SourceSelected {
     thumbnailUrl: string;
     isLive: boolean;
     shouldResume?: boolean;
+    playWhenReady?: boolean;
     time?: Duration;
 }
 
@@ -209,6 +210,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
 
     const [videoSource$, setVideoSource] = createSignal<SourceSelected>();
+    const [fallbackSources$, setFallbackSources] = createSignal<IPlatformVideoDetails["video"]>();
+    createEffect(on(videoLoaded$, () => setFallbackSources(undefined)));
     const [videoQuality$, setVideoQuality] = createSignal<number>(-1);
     const [playerQuality$, setPlayerQuality] = createSignal<number>(-1);
     const [umpVideoFormats$, setUmpVideoFormats] = createSignal<UmpFormatInfo[]>([]);
@@ -321,10 +324,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return videoLocal$()?.subtitleSources as any[] ?? [];
     });
     const videoSources$ = createMemo(() => {
-        return videoLoaded$()?.video?.videoSources as any[] ?? [];
+        return (fallbackSources$() ?? videoLoaded$()?.video)?.videoSources as any[] ?? [];
     });
     const audioSources$ = createMemo(() => {
-        return videoLoaded$()?.video?.audioSources as any[] ?? [];
+        return (fallbackSources$() ?? videoLoaded$()?.video)?.audioSources as any[] ?? [];
     });
     const SUBTITLE_LANGUAGE_KEY = "subtitleLanguage";
     const getPreferredSubtitleLanguage = (): string | undefined => {
@@ -1232,7 +1235,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                     const originalSource = videoSource$();
                                     setVideoSource({
                                         url: videoObj?.url,
-                                        video: videoObj?.video.videoSources.indexOf(x),
+                                        video: videoSources$().indexOf(x),
                                         videoIsLocal: false,
                                         audio: originalSource?.audio,
                                         audioIsLocal: originalSource?.audioIsLocal,
@@ -1413,7 +1416,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                         url: videoObj?.url,
                                         video: originalSource?.video,
                                         videoIsLocal: originalSource?.videoIsLocal,
-                                        audio: videoObj?.video.audioSources.indexOf(x),
+                                        audio: audioSources$().indexOf(x),
                                         audioIsLocal: false,
                                         subtitle: originalSource?.subtitle,
                                         subtitleIsLocal: originalSource?.subtitleIsLocal,
@@ -1879,6 +1882,12 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             onFullscreenChange={handleFullscreenChange}
                             onEnded={handleEnded}
                             onError={handleError}
+                            onFallbackSource={(sources, source) => batch(() => {
+                                setDashAudioTrackKey(undefined);
+                                setUmpAudioKey(undefined);
+                                setFallbackSources(sources);
+                                setVideoSource(source);
+                            })}
                             onPreviousVideo={() => {
                                 const currentIndex = video?.index();
                                 if (currentIndex === undefined) {

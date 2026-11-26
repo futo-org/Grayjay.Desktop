@@ -4,6 +4,7 @@ import PlayerControlsView from '../PlayerControlsView';
 import { Duration } from 'luxon';
 import { SourceSelected } from '../../contentDetails/VideoDetailView';
 import { DetailsBackend, ISourceDrm } from '../../../backend/DetailsBackend';
+import { SourceFallbackRecovery } from './sourceFallback';
 import { CastConnectionState, useCasting } from '../../../contexts/Casting';
 import { CastingBackend } from '../../../backend/CastingBackend';
 import { Event0 } from "../../../utility/Event";
@@ -80,6 +81,7 @@ interface VideoProps {
     onProgress?: (progress: number) => void;
     onEnded?: () => void;
     onError?: (message: string, fatal: boolean, kind: PlaybackErrorKind, reloadable?: boolean) => void;
+    onFallbackSource?: (sources: IPlatformVideoDetails["video"], source: SourceSelected) => void;
     onPositionChanged?: (time: Duration) => void;
     onIncreasePlaybackSpeed?: () => void;
     onDecreasePlaybackSpeed?: () => void;
@@ -163,6 +165,10 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     let keySystemCheckId = 0;
     let loader: LoaderGameHandle | undefined;
     let currentTag = uuidv4();
+    const fallbackRecovery = new SourceFallbackRecovery();
+    let nextFallbackSource: SourceSelected | undefined;
+    let hasFallbackSource = false;
+    let playWhenReady = true;
     let setupCancellation: AbortController | undefined;
     let helperCleanup: (() => void) | undefined;
 
@@ -334,6 +340,10 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const changeSourceToSetSource = async (source: SourceSelected | undefined) => {
+        if (!source || source !== nextFallbackSource) fallbackRecovery.reset();
+        nextFallbackSource = undefined;
+        hasFallbackSource = false;
+        playWhenReady = source?.playWhenReady ?? true;
         const selectionTag = uuidv4();
         currentTag = selectionTag;
         setupCancellation?.abort();
@@ -384,6 +394,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             throw error;
         }
         if (currentTag !== selectionTag) return;
+        hasFallbackSource = descriptor.hasFallbackSource === true;
         console.log("Direct url", descriptor.url, descriptor.type);
 
         console.info("change source because changeSourceToSetSource call");
@@ -416,6 +427,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     createEffect(on(isCasting, async (isCurrentlyCasting) => {
+        fallbackRecovery.reset();
         if (casting && isCurrentlyCasting) {
             console.info("start casting because isCasting change");
             changeSource(undefined);
@@ -571,6 +583,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const pause = () => {
+        playWhenReady = false;
         if (dashPlayer) {
             dashPlayer.pause();
         } else {
@@ -621,6 +634,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             // After a fatal error, stay stopped until the source is reloaded.
             return;
         }
+        playWhenReady = true;
         if (dashPlayer) {
             dashPlayer.play();
         } else {
@@ -677,7 +691,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         if (shouldSetCurrentPosition && (props.source?.isLive ?? false) === false) {
             seekLocal(getResumePosition(shouldResume, startTime));
         }
-        play();
+        if (playWhenReady) play();
+        else pause();
         setPlaybackSpeed(props.playbackSpeed ?? 1.0);
     };
 
@@ -695,6 +710,33 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const onError = (error: string, fatal: boolean, kind: PlaybackErrorKind = "generic", reloadable?: boolean) => {
+        const source = props.source;
+        const tag = currentTag;
+        const isCurrent = () => currentTag === tag && props.source === source && !isCasting() && !DetailsBackend.isNewestVideoLoadPending();
+        if (fatal && source && hasFallbackSource && props.onFallbackSource && isCurrent()) {
+            const recovering = fallbackRecovery.tryRecover(
+                () => DetailsBackend.sourceFallback(source.url, source.video, source.audio, source.videoIsLocal, source.audioIsLocal),
+                result => {
+                    if (!isCurrent()) return;
+                    const replacement: SourceSelected = {
+                        ...source, video: result.videoIndex, audio: result.audioIndex,
+                        videoIsLocal: false, audioIsLocal: false, shouldResume: true,
+                        time: undefined, playWhenReady
+                    };
+                    nextFallbackSource = replacement;
+                    props.onFallbackSource!(result.sources, replacement);
+                },
+                () => { if (isCurrent()) handlePlaybackError(error, fatal, kind, reloadable); }
+            );
+            if (recovering) {
+                setIsLoading(true);
+                return;
+            }
+        }
+        handlePlaybackError(error, fatal, kind, reloadable);
+    };
+
+    const handlePlaybackError = (error: string, fatal: boolean, kind: PlaybackErrorKind, reloadable?: boolean) => {
         props.onError?.(error, fatal, kind, reloadable);
         if (fatal) {
             setIsLoading(false);
@@ -843,7 +885,6 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const changeSource = (sourceUrl?: string, mediaType?: string, shouldResume?: boolean, startTime?: Duration, drm?: ISourceDrm, helper = false) => {
-        //TODO: Implement playWhenReady ?
         console.info("changeSource", {sourceUrl, mediaType, shouldResume, startTime, drm});
 
         const drmKey = drm ? `${drm.licenseUrl}|${drm.certificateUrl ?? ""}` : undefined;
@@ -1235,7 +1276,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 }
 
                 // dash.js 5.2 CMCD parses every response URL with new URL(), which throws on a relative manifest URL.
-                dashPlayer.initialize(videoElement, new URL(sourceUrl, window.location.href).href, true, getResumePosition(shouldResume, startTime)?.as('seconds') ?? 0);
+                dashPlayer.initialize(videoElement, new URL(sourceUrl, window.location.href).href, playWhenReady, getResumePosition(shouldResume, startTime)?.as('seconds') ?? 0);
 
                 setSideLoadedSubtitle(drm?.subtitleUrl);
             } else if ((mediaType === 'application/vnd.apple.mpegurl' || mediaType === 'application/x-mpegURL') && Hls.isSupported()) {
@@ -1574,6 +1615,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     });
 
     onCleanup(async () => {
+        fallbackRecovery.reset();
         currentTag = uuidv4();
         setupCancellation?.abort();
         changeSource(undefined, undefined, undefined);
