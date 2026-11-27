@@ -744,6 +744,7 @@ namespace Grayjay.ClientServer.Sabr
             long? requestedResume;
             long positionUs;
             byte[] body;
+            StreamerContext sentContext;
             HashSet<UMPFormatKey> acceptedKeys;
             CancellationTokenSource cts;
             lock (_pumpLock)
@@ -755,7 +756,9 @@ namespace Grayjay.ClientServer.Sabr
                 if (video == null && audio == null) return;
                 requestedResume = _resumePositionUs;
                 positionUs = RequestPositionUs();
-                body = BuildRequest(video, audio, positionUs / 1000).ToByteArray();
+                var abrRequest = BuildRequest(video, audio, positionUs / 1000);
+                body = abrRequest.ToByteArray();
+                sentContext = abrRequest.StreamerContext;
                 acceptedKeys = (_videoDemand?.Alternates ?? new List<UMPFormat>())
                     .Concat(_audioDemand?.Alternates ?? new List<UMPFormat>())
                     .Select(x => x.Key).ToHashSet();
@@ -866,7 +869,7 @@ namespace Grayjay.ClientServer.Sabr
                     try
                     {
                         using var stream = new BufferedStream(await response.Content.ReadAsStreamAsync(cts.Token), 64 * 1024);
-                        (redirected, advanced) = await ConsumeAsync(new UmpReader(stream), positionUs, acceptedKeys, startEpoch, cts.Token);
+                        (redirected, advanced) = await ConsumeAsync(new UmpReader(stream), positionUs, acceptedKeys, startEpoch, sentContext, cts.Token);
                     }
                     finally
                     {
@@ -1079,7 +1082,8 @@ namespace Grayjay.ClientServer.Sabr
             }
         }
 
-        private async Task<(bool Redirected, bool Advanced)> ConsumeAsync(UmpReader reader, long requestedPositionUs, HashSet<UMPFormatKey> requestedKeys, int requestEpoch, CancellationToken cancellationToken)
+        private async Task<(bool Redirected, bool Advanced)> ConsumeAsync(UmpReader reader, long requestedPositionUs, HashSet<UMPFormatKey> requestedKeys,
+            int requestEpoch, StreamerContext sentContext, CancellationToken cancellationToken)
         {
             var advanced = false;
             var pending = new Dictionary<int, SabrSegment>();
@@ -1215,11 +1219,13 @@ namespace Grayjay.ClientServer.Sabr
 
                         case UmpPartType.STREAM_PROTECTION_STATUS:
                             {
-                                var status = StreamProtectionStatus.Parser.ParseFrom(part.Data).Status;
-                                SabrLog($"StreamProtectionStatus={status} rn={Volatile.Read(ref _requestNumber)} " +
-                                    $"sentContexts=[{string.Join(",", _activeSabrContexts.Keys.OrderBy(x => x))}] heldContexts=[{string.Join(",", _sabrContexts.Keys.OrderBy(x => x))}] " +
-                                    $"cookie={_playbackCookie?.Length ?? 0}b poTokenBytes={ResolvePoToken()?.Length ?? 0}");
-                                if (status == PROTECTION_STATUS_ATTESTATION_REQUIRED)
+                                var protection = StreamProtectionStatus.Parser.ParseFrom(part.Data);
+                                SabrLog($"StreamProtectionStatus={protection.Status} rn={Volatile.Read(ref _requestNumber)} " +
+                                    $"playerTimeMs={requestedPositionUs / 1000} maxRetries={protection.MaxRetries} statusPartBytes={part.Data.Length} " +
+                                    $"sentContexts=[{string.Join(",", sentContext.SabrContexts.Select(context => context.Type).OrderBy(type => type))}] " +
+                                    $"heldContexts=[{string.Join(",", _sabrContexts.Keys.OrderBy(type => type))}] " +
+                                    $"sentCookieBytes={sentContext.PlaybackCookie.Length} poTokenBytes={sentContext.PoToken.Length}");
+                                if (protection.Status == PROTECTION_STATUS_ATTESTATION_REQUIRED)
                                     throw new SabrAttestationException();
                                 break;
                             }
