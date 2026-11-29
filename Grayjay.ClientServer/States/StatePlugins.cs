@@ -5,6 +5,7 @@ using Grayjay.ClientServer.Controllers;
 using Grayjay.ClientServer.States;
 using Grayjay.ClientServer.Store;
 using Grayjay.Engine;
+using Grayjay.Engine.Packages;
 using System.Linq;
 using System.Net;
 
@@ -58,6 +59,12 @@ namespace Grayjay.Desktop.POC.Port.States
                     throw new InvalidDataException("Update config has a different plugin ID");
                 config.SourceUrl = plugin.SourceUrl;
                 var hasUpdate = config.Version > plugin.Version;
+                if (hasUpdate && !config.IsSupportedByApp(PackageBridge.AppVersion))
+                {
+                    Logger.w(nameof(StatePlugins), $"Update for [{config.Name}] ({config.Version}) requires app version {config.GetRequiredAppVersion()}, current {PackageBridge.AppVersion}. Keeping {plugin.Version}.");
+                    NotifyAppUpdateRequired(plugin, config);
+                    hasUpdate = false;
+                }
                 lock (_hasUpdates)
                 {
                     _hasUpdates[plugin.ID] = hasUpdate;
@@ -76,6 +83,21 @@ namespace Grayjay.Desktop.POC.Port.States
                 return false;
             }
         }
+        private static readonly HashSet<string> _appUpdateRequiredNotified = new HashSet<string>();
+        private static void NotifyAppUpdateRequired(PluginConfig installed, PluginConfig update)
+        {
+            lock (_appUpdateRequiredNotified)
+            {
+                if (!_appUpdateRequiredNotified.Add(installed.ID + ":" + update.Version))
+                    return;
+            }
+            StateUI.Toast($"{installed.Name} version {update.Version} requires a newer version of Grayjay. Keeping version {installed.Version} until Grayjay is updated.");
+        }
+        public static string GetAppUpdateRequiredMessage(PluginConfig config)
+        {
+            return $"{config.Name} version {config.Version} requires a newer version of Grayjay (version {config.GetRequiredAppVersion()} or newer, you have {PackageBridge.AppVersion}). Please update Grayjay first.";
+        }
+
         public static async Task CheckForUpdates()
         {
             var clients = StatePlatform.GetEnabledClients()
@@ -257,6 +279,8 @@ namespace Grayjay.Desktop.POC.Port.States
             {
                 if (config.ID == StateDeveloper.DEV_ID)
                     throw new InvalidOperationException("Attempted to make developer plugin persistent, this is not allowed");
+                if (!config.IsSupportedByApp(PackageBridge.AppVersion))
+                    throw new InvalidOperationException(GetAppUpdateRequiredMessage(config));
 
                 var existing = GetPlugin(config.ID);
                 if(existing != null)
@@ -291,6 +315,8 @@ namespace Grayjay.Desktop.POC.Port.States
         {
             if (config.ID == StateDeveloper.DEV_ID)
                 throw new InvalidOperationException("Attempted to make developer plugin persistent, this is not allowed");
+            if (!config.IsSupportedByApp(PackageBridge.AppVersion))
+                throw new InvalidOperationException(GetAppUpdateRequiredMessage(config));
 
             if(!string.IsNullOrEmpty(config.ScriptSignature))
             {
