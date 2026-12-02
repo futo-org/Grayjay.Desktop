@@ -40,6 +40,13 @@ namespace Grayjay.Desktop.POC.Port.States
         {
             descriptor.OnAuthChanged += () => OnPluginAuthChanged?.Invoke(descriptor);
             descriptor.OnCaptchaChanged += () => OnPluginCaptchaChanged?.Invoke(descriptor);
+            void SaveAuthState()
+            {
+                if (descriptor.Config.ID != StateDeveloper.DEV_ID && ReferenceEquals(GetPlugin(descriptor.Config.ID), descriptor))
+                    _plugins.Save(descriptor);
+            }
+            descriptor.OnAuthRefreshed += SaveAuthState;
+            descriptor.OnAuthRenewalDeferred += SaveAuthState;
         }
 
         public static bool CheckForUpdate(PluginConfig plugin, bool alwaysUpdate = true)
@@ -170,6 +177,8 @@ namespace Grayjay.Desktop.POC.Port.States
             _plugins = new ManagedStore<PluginDescriptor>("plugins")
                 .WithEncryption()
                 .Load();
+            foreach (var descriptor in _plugins.GetObjects())
+                RegisterDescriptor(descriptor);
         }
 
         public static bool HasPlugin(string id)
@@ -337,7 +346,7 @@ namespace Grayjay.Desktop.POC.Port.States
                     DeletePlugin(config.ID);
             }
 
-            var descriptor = new PluginDescriptor(config, existing?.AuthEncrypted, existing?.CaptchaEncrypted, existing?.Settings);
+            var descriptor = new PluginDescriptor(config, existing?.AuthEncrypted, existing?.CaptchaEncrypted, existing?.Settings, existing?.AuthRenewalNotBefore ?? default);
             if(existing != null)
                 descriptor.AppSettings = existing.AppSettings;
             _pluginScripts.Write(descriptor.Config.ID, script);

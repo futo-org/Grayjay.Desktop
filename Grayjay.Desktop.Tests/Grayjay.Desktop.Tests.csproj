@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Grayjay.ClientServer\Grayjay.ClientServer.csproj" />
+    <Compile Include="..\Grayjay.Desktop.CEF\CEFAuthCookieSource.cs" Link="CEFAuthCookieSource.cs" />
   </ItemGroup>
 
 </Project>

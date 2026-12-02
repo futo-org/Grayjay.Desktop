@@ -117,6 +117,7 @@ namespace Grayjay.ClientServer.Controllers
             bool urlFound = string.IsNullOrEmpty(authConfig.CompletionUrl);
             Dictionary<string, Dictionary<string, string>> headersFoundMap = new Dictionary<string, Dictionary<string, string>>();
             Dictionary<string, Dictionary<string, string>> cookiesFoundMap = new Dictionary<string, Dictionary<string, string>>();
+            Dictionary<string, Dictionary<string, string>> cookiesByHost = new();
 
             bool completionUrlExcludeQuery = false;
             string completionUrlToCheck = (string.IsNullOrEmpty(authConfig.CompletionUrl)) ? null : authConfig.CompletionUrl;
@@ -163,13 +164,32 @@ namespace Grayjay.ClientServer.Controllers
                 if (_didLogIn())
                 {
                     var plugin = (id == StateDeveloper.DEV_ID) ? StatePlatform.GetDevClient()?.Descriptor : StatePlugins.GetPlugin(id);
-                    plugin.SetAuth(new SourceAuth()
+                    var captured = new SourceAuth()
                     {
-                        Headers = headersFoundMap,
-                        CookieMap = cookiesFoundMap
+                        Headers = headersFoundMap.ToDictionary(entry => entry.Key, entry => new Dictionary<string, string>(entry.Value)),
+                        CookieMap = cookiesFoundMap.ToDictionary(entry => entry.Key, entry => new Dictionary<string, string>(entry.Value))
+                    };
+                    var capturedByHost = cookiesByHost.ToDictionary(entry => entry.Key, entry => new Dictionary<string, string>(entry.Value));
+                    var checkpoint = plugin.CaptureLoginAuthCheckpoint();
+                    _ = Task.Run(() =>
+                    {
+                        var login = captured;
+                        try
+                        {
+                            var domains = PluginAuthLoginCookies.SnapshotDomains(pluginConfig, captured, capturedByHost);
+                            var source = PluginHttpClient.AuthCookieSource;
+                            if (source != null && domains.Count > 0)
+                                login = PluginAuthLoginCookies.Enrich(pluginConfig, captured, source.ReadCookies(domains), capturedByHost);
+                        }
+                        catch
+                        {
+                            Logger.i(nameof(SourcesController), "Login cookie snapshot unavailable; preserving captured credentials.");
+                        }
+                        var currentPlugin = (id == StateDeveloper.DEV_ID) ? StatePlatform.GetDevClient()?.Descriptor : StatePlugins.GetPlugin(id);
+                        if (!ReferenceEquals(currentPlugin, plugin) || !plugin.TrySetLoginAuth(checkpoint, login)) return;
+                        if (id != StateDeveloper.DEV_ID)
+                            StatePlugins.UpdatePlugin(id, true);
                     });
-                    if (id != StateDeveloper.DEV_ID)
-                        StatePlugins.UpdatePlugin(id, true);
                 }
             }
 
@@ -262,10 +282,16 @@ namespace Grayjay.ClientServer.Controllers
                                         if (authConfig.CookiesExclOthers && !cookiesToFind.Contains(cookieKey))
                                             continue;
 
-                                        if (cookiesFoundMap.ContainsKey(cookieDomain))
-                                            cookiesFoundMap[cookieDomain][cookieKey] = cookieVal;
+                                        if (!cookiesByHost.TryGetValue(domainLower, out var hostCookies)) cookiesByHost[domainLower] = hostCookies = new();
+                                        hostCookies[cookieKey] = cookieVal;
+                                        var exactHostCookie = cookieKey.StartsWith("__Host-", StringComparison.Ordinal) ||
+                                            (authConfig.CookieRefresh?.TryGetValue(domainLower, out var hostRule) == true &&
+                                                (hostRule.IdentityCookies.Contains(cookieKey) || hostRule.Cookies.Contains(cookieKey)));
+                                        var cookieScope = exactHostCookie ? domainLower : cookieDomain;
+                                        if (cookiesFoundMap.ContainsKey(cookieScope))
+                                            cookiesFoundMap[cookieScope][cookieKey] = cookieVal;
                                         else
-                                            cookiesFoundMap[cookieDomain] = new Dictionary<string, string>() { { cookieKey, cookieVal } };
+                                            cookiesFoundMap[cookieScope] = new Dictionary<string, string>() { { cookieKey, cookieVal } };
                                     }
                                 });
                             }
