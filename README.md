@@ -91,32 +91,3 @@ Below a NixOS configuration in case you like to use Grayjay on NixOS.
 }).env
 ```
 
-
-## Plugin development: async HTTP
-
-The `AsyncHttp` bridge feature provides Promise-returning `requestAsync`,
-`requestWithBodyAsync`, `GETAsync`, `POSTAsync`, and `batch().executeAsync()` on
-`http`. The `AsyncHttpImp` feature provides the same methods on `httpimp`,
-including its existing trailing request options for impersonation and timeouts.
-The default clients from `getDefaultClient(useAuth)` also expose these methods;
-client methods take a byte-response flag after headers and have no auth argument.
-
-```js
-source.enable = async function () {
-    const response = await http.GETAsync("https://example.com/config", {}, false);
-    // Initialization finishes before the host calls other source methods.
-};
-```
-
-Requests run on workers. Inputs are copied before dispatch; byte responses are
-converted to ArrayBuffers in V8. Disabling a plugin cancels host waits and prevents
-late callbacks; a transfer already running on a worker finishes or times out.
-
-The local-server tests exercise both transports without contacting a media service:
-
-```sh
-# Linux: materialize the curl libraries in deps first, or point LD_LIBRARY_PATH at an installed copy.
-LD_LIBRARY_PATH="$PWD/Grayjay.ClientServer/deps/linux-x64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  dotnet test Grayjay.Engine/Grayjay.Engine.Tests/Grayjay.Engine.Tests.csproj --filter 'FullyQualifiedName!~YoutubeTest'
-dotnet test Grayjay.Desktop.Tests/Grayjay.Desktop.Tests.csproj --filter 'FullyQualifiedName~PlatformClientPoolTests'
-```
