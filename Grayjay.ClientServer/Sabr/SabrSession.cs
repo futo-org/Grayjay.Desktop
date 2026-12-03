@@ -99,11 +99,14 @@ namespace Grayjay.ClientServer.Sabr
             us / MICROS_PER_SECOND * timescale + (us % MICROS_PER_SECOND) * timescale / MICROS_PER_SECOND;
 
         private readonly HttpClient _httpClient;
-        private readonly byte[] _ustreamerConfig;
-        private readonly ClientInfo _clientInfo;
-        private readonly string? _poTokenRaw;
+        private Func<string, Task<SabrStreamSpec?>>? _reloadSource;
+        private int _reloadAttempts;
+        private readonly CancellationTokenSource _releaseCancellation = new();
+        private byte[] _ustreamerConfig;
+        private ClientInfo _clientInfo;
+        private string? _poTokenRaw;
         private readonly bool _ownsHttpClient;
-        private readonly IRequestModifier? _requestModifier;
+        private IRequestModifier? _requestModifier;
 
         public string VideoId { get; }
         public bool IsLive { get; }
@@ -204,7 +207,7 @@ namespace Grayjay.ClientServer.Sabr
         private long? _seekPendingUs = null;
 
         public SabrSession(HttpClient httpClient, string serverAbrStreamingUrl, byte[] ustreamerConfig, string videoId, ClientInfo clientInfo,
-            string? poTokenRaw, bool isLive, long durationUs, bool ownsHttpClient = false, IRequestModifier? requestModifier = null)
+            string? poTokenRaw, bool isLive, long durationUs, bool ownsHttpClient = false, IRequestModifier? requestModifier = null, Func<string, Task<SabrStreamSpec?>>? reloadSource = null)
         {
             _httpClient = httpClient;
             _streamingUrl = serverAbrStreamingUrl;
@@ -216,6 +219,7 @@ namespace Grayjay.ClientServer.Sabr
             DurationUs = durationUs;
             _ownsHttpClient = ownsHttpClient;
             _requestModifier = requestModifier;
+            _reloadSource = reloadSource;
 
             var live = Interlocked.Increment(ref _liveSessions);
             SabrLog($"Session created for {videoId} (live sessions: {live})");
@@ -318,6 +322,7 @@ namespace Grayjay.ClientServer.Sabr
         {
             if (Interlocked.Exchange(ref _released, 1) != 0) return;
             SabrLog($"Session released for {VideoId} (live sessions: {Interlocked.Decrement(ref _liveSessions)})");
+            _releaseCancellation.Cancel();
             _wake.Set();
             foreach (var buffer in _buffers.Values) buffer.NotifyChanged();
             try { _requestCts?.Cancel(); } catch { }
@@ -542,6 +547,13 @@ namespace Grayjay.ClientServer.Sabr
                         }
                         continue;
                     }
+                    if (ex is SabrReloadRequiredException reload && _reloadSource != null && _reloadAttempts < 1)
+                    {
+                        try { if (await ReloadAsync(reload.Context)) continue; }
+                        catch (OperationCanceledException) when (Released) { return; }
+                        catch (Exception failure) { Fail(failure); return; }
+                    }
+
                     Logger.e(TAG, "SABR request failed", ex);
 
                     if (ex is SabrBlockedException)
@@ -568,6 +580,55 @@ namespace Grayjay.ClientServer.Sabr
                     Interlocked.Exchange(ref _backoffUntilMs, Math.Max(Interlocked.Read(ref _serverBackoffUntilMs), Interlocked.Read(ref _errorBackoffUntilMs)));
                 }
             }
+        }
+
+        private async Task<bool> ReloadAsync(byte[] context)
+        {
+            _reloadAttempts++;
+            var refreshed = await _reloadSource!(Convert.ToBase64String(context))
+                .WaitAsync(TimeSpan.FromSeconds(30), _releaseCancellation.Token);
+            if (Released || refreshed == null) return false;
+            if (refreshed.VideoId != VideoId || refreshed.IsLive != IsLive || refreshed.UstreamerConfig.Length == 0 ||
+                !Uri.TryCreate(refreshed.ServerAbrStreamingUrl, UriKind.Absolute, out var url) ||
+                (url.Scheme != "http" && url.Scheme != "https"))
+                throw new SabrException("Reloaded stream does not match the current video");
+            lock (_pumpLock)
+            {
+                if (Released) return false;
+                foreach (var demand in new[] { _videoDemand, _audioDemand })
+                {
+                    if (demand == null) continue;
+                    if (!refreshed.VideoFormats.Concat(refreshed.AudioFormats).Any(format =>
+                        format.Key == demand.Format.Key && format.MimeType == demand.Format.MimeType && format.Codecs == demand.Format.Codecs))
+                    {
+                        refreshed.RequireSourceRebuild?.Invoke();
+                        throw new SabrFormatSubstitutedException("Reloaded stream changed the active format");
+                    }
+                }
+                _streamingUrl = refreshed.ServerAbrStreamingUrl;
+                _ustreamerConfig = refreshed.UstreamerConfig;
+                _clientInfo = refreshed.BuildClientInfo();
+                _poTokenRaw = refreshed.PoToken;
+                _poTokenDecoded = null;
+                _poTokenResolved = false;
+                _inheritedContexts = false;
+                _consecutiveRedirects = 0;
+                _requestModifier = refreshed.RequestModifier;
+                _reloadSource = refreshed.ReloadSource;
+                _playbackCookie = null;
+                _sabrContexts.Clear();
+                _activeSabrContexts.Clear();
+                _adCuepoints.Clear();
+                _formatNoProgress.Clear();
+                _emptyResponses = 0;
+                _substitutedResponses = 0;
+                _consecutiveErrors = 0;
+                _serverBackoffUntilMs = 0;
+                _errorBackoffUntilMs = 0;
+                _backoffUntilMs = 0;
+            }
+            SabrLog("Player response reloaded; continuing the current session");
+            return true;
         }
 
         private void Fail(Exception ex)
@@ -1136,6 +1197,7 @@ namespace Grayjay.ClientServer.Sabr
                                             advanced = true;
                                             if (!segment.IsInit)
                                             {
+                                                _reloadAttempts = 0;
                                                 AdoptServerFormat(segment.FormatKey);
                                                 var clock = ActiveFormat(ROLE_VIDEO) ?? ActiveFormat(ROLE_AUDIO);
                                                 if (clock?.Key == segment.FormatKey)
@@ -1250,7 +1312,8 @@ namespace Grayjay.ClientServer.Sabr
                             }
 
                         case UmpPartType.RELOAD_PLAYER_RESPONSE:
-                            throw new SabrReloadRequiredException("Server asked for a fresh player response");
+                            if (part.Data.Length > 65536) throw new SabrException("Player reload context is too large");
+                            throw new SabrReloadRequiredException("Server asked for a fresh player response", part.Data);
 
                         case UmpPartType.SNACKBAR_MESSAGE:
                             SabrLog($"Snackbar message id={SnackbarMessage.Parser.ParseFrom(part.Data).Id} (ignored)");
