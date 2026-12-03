@@ -16,8 +16,6 @@ namespace Grayjay.ClientServer.Sabr
         public required UMPFormat[] VideoFormats { get; init; }
         public required UMPFormat[] AudioFormats { get; init; }
         public string? PoToken { get; init; }
-        public Func<string, Task<SabrStreamSpec?>>? ReloadSource { get; init; }
-        public Action? RequireSourceRebuild { get; private set; }
         public IRequestModifier? RequestModifier { get; init; }
         public int ClientName { get; init; } = 1;
         public string ClientVersion { get; init; } = "";
@@ -42,7 +40,7 @@ namespace Grayjay.ClientServer.Sabr
             IsLive,
             DurationUs,
             OwnsHttpClient,
-            RequestModifier, ReloadSource);
+            RequestModifier);
 
         public static HttpClient CreateDefaultHttpClient()
         {
@@ -61,9 +59,8 @@ namespace Grayjay.ClientServer.Sabr
         public const long SABR_CALL_TIMEOUT_MS = 60_000;
         public const string DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:91.0) Gecko/20100101 Firefox/91.0";
 
-        public static SabrStreamSpec FromSource(UMPSource source, Func<HttpClient>? httpClientFactory = null, UMPFormat[]? videoFormats = null, UMPFormat[]? audioFormats = null, UMPSource? reloadOwner = null)
+        public static SabrStreamSpec FromSource(UMPSource source, Func<HttpClient>? httpClientFactory = null, UMPFormat[]? videoFormats = null, UMPFormat[]? audioFormats = null)
         {
-            var owner = reloadOwner ?? source;
             return new SabrStreamSpec()
             {
                 HttpClientFactory = httpClientFactory ?? CreateDefaultHttpClient,
@@ -76,14 +73,6 @@ namespace Grayjay.ClientServer.Sabr
                 VideoFormats = videoFormats ?? source.VideoFormats,
                 AudioFormats = audioFormats ?? source.AudioFormats,
                 PoToken = source.PoToken,
-                ReloadSource = source.HasReloadedSource ? async context =>
-                {
-                    var updated = await source.GetReloadedSource(context);
-                    if (updated == null) return null;
-                    var refreshed = FromSource(updated, httpClientFactory, reloadOwner: owner);
-                    refreshed.RequireSourceRebuild = () => owner.PrepareReloadedSource(updated);
-                    return refreshed;
-                } : null,
                 RequestModifier = source.HasRequestModifier ? source.GetRequestModifier() : null,
                 ClientName = source.ClientName,
                 ClientVersion = source.ClientVersion,

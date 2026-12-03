@@ -17,8 +17,7 @@ namespace Grayjay.ClientServer.Sabr
 
     public class SabrReloadRequiredException : SabrException
     {
-        public byte[] Context { get; }
-        public SabrReloadRequiredException(string message, byte[]? context = null) : base(message) { Context = context ?? Array.Empty<byte>(); }
+        public SabrReloadRequiredException(string message) : base(message) { }
     }
 
     public class SabrFormatSubstitutedException : SabrException
