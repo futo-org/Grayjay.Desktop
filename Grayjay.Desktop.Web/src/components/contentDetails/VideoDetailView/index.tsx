@@ -1493,7 +1493,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     type: "group",
                     subMenu: {
                         title: "Playback Speed",
-                        items: [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25].map(s => {
+                        items: [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0].map(s => {
                             return {
                                 name: `${s.toFixed(2)}x`,
                                 value: s,
