@@ -165,58 +165,44 @@ namespace Grayjay.ClientServer.States
             Logger.i(nameof(StateApp), $"Startup: Ensuring Table DBHistory");
             Connection.EnsureTable<DBHistoryIndex>(DBHistoryIndex.TABLE_NAME);
 
-            if (GrayjaySettings.Instance.Notifications.PluginUpdates)
+            _ = Task.Run(async () =>
             {
-                _ = Task.Run(async () =>
+                var notifiedUpdates = new HashSet<(string Id, int Version)>();
+                var cancellationToken = AppCancellationToken.Token;
+                try
                 {
-                    try
+                    await Task.Delay(2500, cancellationToken);
+                    while (!cancellationToken.IsCancellationRequested)
                     {
-                        await StatePlugins.CheckForUpdates();
-
-                        await Task.Delay(2500);
-                        foreach (var update in StatePlugins.GetKnownPluginUpdates())
+                        try
                         {
-                            //TODO: Proper validation
-                            StateUI.Dialog(update.AbsoluteIconUrl, "Update [" + update.Name + "]", "A new version for " + update.Name + " is available.\n\nThese updates may be critical.", null, 0,
-                                new StateUI.DialogAction("Ignore", () =>
-                                {
-
-                                }, StateUI.ActionStyle.None),
-                                new StateUI.DialogAction("Update", () =>
-                                {
-                                    StatePlugins.InstallPlugin(update.SourceUrl);
-                                }, StateUI.ActionStyle.Primary));
-                        }
-
-                        new Thread(async () =>
-                        {
-                            int i = 0;
-                            while (!StateApp.AppCancellationToken.IsCancellationRequested)
+                            Logger.i(nameof(StateApp), "Checking for plugin updates");
+                            await StatePlugins.CheckForUpdates();
+                            if (GrayjaySettings.Instance.Notifications.PluginUpdates)
                             {
-                                try
+                                foreach (var update in StatePlugins.GetKnownPluginUpdates())
                                 {
-                                    if (i % 60 == 0)
-                                    {
-                                        Logger.i("StateApp", "Checking for plugin updates");
-                                        await StatePlugins.CheckForUpdates();
-                                    }
-
-                                    Thread.Sleep(1000);
-                                    i++;
-                                }
-                                catch(Exception ex)
-                                {
-                                    Logger.e("StateApp", "Failed to check for plugin updates due to: " + ex.Message, ex);
+                                    if (!StatePlatform.IsEnabled(update.ID) || StatePlugins.GetPlugin(update.ID)?.AppSettings.CheckForUpdate != true ||
+                                        !notifiedUpdates.Add((update.ID, update.Version)))
+                                        continue;
+                                    StateUI.Dialog(update.AbsoluteIconUrl, "Update [" + update.Name + "]", "A new version for " + update.Name + " is available.\n\nThese updates may be critical.", null, 0,
+                                        new StateUI.DialogAction("Ignore", () => { }, StateUI.ActionStyle.None),
+                                        new StateUI.DialogAction("Update", () =>
+                                        {
+                                            StatePlugins.InstallPlugin(update.SourceUrl);
+                                        }, StateUI.ActionStyle.Primary));
                                 }
                             }
-                        }).Start();
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.e(nameof(StateApp), "Failed to check for plugin updates", ex);
+                        }
+                        await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
                     }
-                    catch (Exception ex)
-                    {
-                        Logger.e(nameof(StateApp), ex.Message, ex);
-                    }
-                });
-            }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            });
 
             ThreadPool.Run(() =>
             {

@@ -611,6 +611,7 @@ namespace Grayjay.Desktop
             if (cef != null)
             {
                 PackageBrowser.Process = cef;
+                Grayjay.Engine.PluginHttpClient.AuthCookieSource = new CEFAuthCookieSource(cef);
                 Logger.i(nameof(Program), $"Main: Starting JustCefProcess finished ({startCefWatch.ElapsedMilliseconds}ms)");
 
                 // The CDM can become usable before plugins load (Windows first download); only plugins evaluated earlier need a restart.

@@ -1,0 +1,9 @@
+.preview {
+    position: absolute;
+    bottom: 140px;
+    transform: translateX(-50%);
+    overflow: hidden;
+    pointer-events: none;
+    border-radius: 4px;
+    background: #000;
+}
