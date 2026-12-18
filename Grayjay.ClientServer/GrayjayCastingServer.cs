@@ -256,10 +256,22 @@ namespace Grayjay.ClientServer
                 return Results.Content(content, "application/x-mpegurl");
             });
             
+            _app.MapGet("/internal/AirPlaySource/{token}/{slot}", async (HttpContext context, string token, string slot) =>
+            {
+                var remote = context.Connection.RemoteIpAddress;
+                if (remote == null || !IPAddress.IsLoopback(remote))
+                {
+                    context.Response.StatusCode = 403;
+                    return;
+                }
+                await LocalHls.ServeSourceAsync(context, token, slot);
+            });
+
             AddCorsHandler("/details/AirPlayHlsMaster", [ "GET", "HEAD", "OPTIONS" ]);
             _app.MapMethods("/details/AirPlayHlsMaster", [ "GET", "HEAD" ], (HttpContext context, string token, int subtitleIndex = -1, bool subtitleIsLocal = false) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
                 var activeDevice = StateCasting.Instance.ActiveDevice;
                 if (activeDevice == null)
                     return Results.BadRequest("No active casting device.");
@@ -279,6 +291,8 @@ namespace Grayjay.ClientServer
             _app.MapMethods("/details/AirPlayHls/{token}/{file}", [ "GET", "HEAD" ], (HttpContext context, string token, string file) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                if (file.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+                    context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
                 var activeDevice = StateCasting.Instance.ActiveDevice;
                 if (activeDevice == null)
                     return Results.BadRequest("No active casting device.");

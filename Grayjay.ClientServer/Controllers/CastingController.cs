@@ -38,33 +38,60 @@ namespace Grayjay.ClientServer.Controllers
         private static readonly object _prepareNextLock = new();
         private static CancellationTokenSource? _prepareNextCts;
         private static string? _prepareNextUrl;
+        private static string? _prepareNextToken;
+        private static string? _prepareNextTokenUrl;
 
         public static void CancelPrepareNext()
         {
             CancellationTokenSource? cts;
+            string? tokenToCancel;
             lock (_prepareNextLock)
             {
                 cts = _prepareNextCts;
                 _prepareNextCts = null;
                 _prepareNextUrl = null;
+                tokenToCancel = _prepareNextToken;
+                _prepareNextToken = null;
+                _prepareNextTokenUrl = null;
             }
             try { cts?.Cancel(); } catch { }
+            if (tokenToCancel != null)
+                LocalHls.CancelStreaming(tokenToCancel);
         }
 
         public static void CancelPrepareNextIfNotFor(string? targetUrl)
         {
             CancellationTokenSource? cts = null;
+            string? tokenToCancel = null;
             lock (_prepareNextLock)
             {
-                if (_prepareNextCts == null)
-                    return;
-                if (!string.IsNullOrEmpty(targetUrl) && string.Equals(_prepareNextUrl, targetUrl, StringComparison.Ordinal))
-                    return;
-                cts = _prepareNextCts;
-                _prepareNextCts = null;
-                _prepareNextUrl = null;
+                bool matchesTarget = !string.IsNullOrEmpty(targetUrl);
+                if (_prepareNextCts != null
+                    && !(matchesTarget && string.Equals(_prepareNextUrl, targetUrl, StringComparison.Ordinal)))
+                {
+                    cts = _prepareNextCts;
+                    _prepareNextCts = null;
+                    _prepareNextUrl = null;
+                }
+                if (_prepareNextToken != null)
+                {
+                    if (matchesTarget && string.Equals(_prepareNextTokenUrl, targetUrl, StringComparison.Ordinal))
+                    {
+                        // The prepared stream is now being consumed by the foreground load.
+                        _prepareNextToken = null;
+                        _prepareNextTokenUrl = null;
+                    }
+                    else
+                    {
+                        tokenToCancel = _prepareNextToken;
+                        _prepareNextToken = null;
+                        _prepareNextTokenUrl = null;
+                    }
+                }
             }
             try { cts?.Cancel(); } catch { }
+            if (tokenToCancel != null)
+                LocalHls.CancelStreaming(tokenToCancel);
         }
 
         [HttpGet]
@@ -161,16 +188,27 @@ namespace Grayjay.ClientServer.Controllers
             if (!string.IsNullOrEmpty(currentUrl) && string.Equals(currentUrl, url, StringComparison.Ordinal))
                 return Ok();
 
+            string? oldTokenToCancel = null;
             lock (_prepareNextLock)
             {
                 if (_prepareNextUrl == url && _prepareNextCts != null && !_prepareNextCts.IsCancellationRequested)
                     return Ok();
+                if (_prepareNextToken != null && string.Equals(_prepareNextTokenUrl, url, StringComparison.Ordinal))
+                    return Ok();
                 try { _prepareNextCts?.Cancel(); } catch { }
+                if (_prepareNextToken != null)
+                {
+                    oldTokenToCancel = _prepareNextToken;
+                    _prepareNextToken = null;
+                    _prepareNextTokenUrl = null;
+                }
                 var cts = new CancellationTokenSource();
                 _prepareNextCts = cts;
                 _prepareNextUrl = url;
                 _ = Task.Run(() => PrepareNextAsync(url, currentUrl, state, activeDevice, cts));
             }
+            if (oldTokenToCancel != null)
+                LocalHls.CancelStreaming(oldTokenToCancel);
             return Ok();
         }
 
@@ -235,11 +273,15 @@ namespace Grayjay.ClientServer.Controllers
                 if (!ReferenceEquals(StateCasting.Instance.ActiveDevice, activeDevice)
                     || activeDevice is not AirPlayCastingDevice airplay
                     || activeDevice.ConnectionState.State != CastConnectionState.Connected)
+                {
+                    LocalHls.CancelStreaming(prepared.Token);
                     return;
+                }
                 var loadedUrlNow = state.DetailsState.VideoLoaded?.Url ?? "";
                 if (!string.Equals(loadedUrlNow, currentUrl, StringComparison.Ordinal)
                     || string.Equals(loadedUrlNow, url, StringComparison.Ordinal))
                 {
+                    LocalHls.CancelStreaming(prepared.Token);
                     Logger.i(nameof(CastingController), $"Skipping queued next AirPlay video '{url}' because the active video changed");
                     return;
                 }
@@ -249,6 +291,14 @@ namespace Grayjay.ClientServer.Controllers
                 var hlsUrl = $"{castBase}/details/AirPlayHlsMaster?token={Uri.EscapeDataString(prepared.Token)}"
                     + $"&subtitleIndex=-1&subtitleIsLocal=false&windowId={Uri.EscapeDataString(state.WindowID)}";
                 var queuedId = await airplay.QueueNextAsync(hlsUrl, "application/vnd.apple.mpegurl", 0, cancellationToken);
+                lock (_prepareNextLock)
+                {
+                    if (ReferenceEquals(_prepareNextCts, cts))
+                    {
+                        _prepareNextToken = prepared.Token;
+                        _prepareNextTokenUrl = url;
+                    }
+                }
                 Logger.i(nameof(CastingController), $"Prepared next AirPlay video '{url}' (token {prepared.Token}, queued={queuedId != null})");
             }
             catch (OperationCanceledException)
@@ -276,6 +326,8 @@ namespace Grayjay.ClientServer.Controllers
         public IActionResult Disconnect()
         {
             UmpCasting.Stop();
+            CancelPrepareNext();
+            LocalHls.CancelAllStreaming();
             StateCasting.Instance.Disconnect();
             return Ok();
         }

@@ -117,6 +117,35 @@ namespace Grayjay.ClientServer.Transcoding
             process.WaitForExit();
             return process.ExitCode;
         }
+
+        public static async Task<int> ExecuteSafeAsync(string[] args, CancellationToken cancellationToken, Action<string, bool> onLog = null)
+        {
+            using var process = ExecuteProcessSafe(args, print: false, onLog: onLog);
+            using var registration = cancellationToken.Register(() =>
+            {
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill(entireProcessTree: true);
+                }
+                catch { }
+            });
+            try
+            {
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                return process.ExitCode;
+            }
+            catch
+            {
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill(entireProcessTree: true);
+                }
+                catch { }
+                return -1;
+            }
+        }
         /// <summary>Runs FFmpeg with the input files streamed in order to stdin (read it with <c>-i pipe:0</c>).</summary>
         /// <returns>The FFmpeg exit code, or -1 when FFmpeg stopped reading early but still exited with 0.</returns>
         public static int ExecuteSafeWithInputFiles(string[] args, IReadOnlyList<FileInfo> inputFiles)
