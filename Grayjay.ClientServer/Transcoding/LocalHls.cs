@@ -41,6 +41,7 @@ public static class LocalHls
     private static readonly string CacheRoot = BuildCacheRoot();
     private static readonly ConcurrentDictionary<string, PreparedHls> Entries = new();
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> BuildLocks = new();
+    private static readonly ConcurrentDictionary<string, KeyProgress> ProgressHubs = new();
     private static readonly HttpClient HttpClient = CreateHttpClient();
 
     private const int ChunkSize = 2 * 1024 * 1024;
@@ -177,10 +178,23 @@ public static class LocalHls
         }
     }
 
-    public static string? BuildCacheIdentity(string? contentUrl, int videoIndex, int audioIndex, bool videoIsLocal, bool audioIsLocal)
-        => string.IsNullOrWhiteSpace(contentUrl)
-            ? null
-            : $"{contentUrl}|{videoIndex}|{audioIndex}|{(videoIsLocal ? 1 : 0)}|{(audioIsLocal ? 1 : 0)}";
+    private static string NormalizeIdentityPart(string? value)
+        => (value ?? "").Trim().ToLowerInvariant();
+
+    private static int BucketBitrate(int bitrate)
+        => bitrate <= 0 ? 0 : (int)Math.Round(bitrate / 50000.0);
+
+    public static string? BuildCacheIdentity(string? contentUrl, IVideoSource? video, IAudioSource? audio, bool videoIsLocal, bool audioIsLocal)
+    {
+        if (string.IsNullOrWhiteSpace(contentUrl) || video == null)
+            return null;
+        var videoBitrate = video is VideoUrlSource urlVideo ? urlVideo.Bitrate : 0;
+        var videoKey = $"v:{NormalizeIdentityPart(video.Container)}:{NormalizeIdentityPart(video.Codec)}:{video.Width}x{video.Height}:{BucketBitrate(videoBitrate)}";
+        var audioKey = audio == null
+            ? "a:-"
+            : $"a:{NormalizeIdentityPart(audio.Container)}:{NormalizeIdentityPart(audio.Codec)}:{BucketBitrate(audio.Bitrate)}:{NormalizeIdentityPart(audio.Language)}";
+        return $"{contentUrl.Trim()}|{videoKey}|{audioKey}|{(videoIsLocal ? 1 : 0)}|{(audioIsLocal ? 1 : 0)}";
+    }
 
     public static async Task<PreparedHls> PrepareAsync(WindowState state, IVideoSource video, IAudioSource? audio, CancellationToken cancellationToken, Action<double>? onProgress = null, string? cacheIdentity = null)
     {
@@ -212,11 +226,15 @@ public static class LocalHls
         if (Entries.TryGetValue(key, out var cached) && File.Exists(Path.Combine(cacheDir, "index.m3u8")) && File.Exists(Path.Combine(cacheDir, "meta.json")))
             return cached;
 
+        var progressHub = ProgressHubs.GetOrAdd(key, _ => new KeyProgress());
+        Action? unsubscribeProgress = onProgress != null ? progressHub.Subscribe(onProgress) : null;
         var gate = BuildLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
-        IDisposable? cacheLock = null;
         try
         {
+            await gate.WaitAsync(cancellationToken);
+            IDisposable? cacheLock = null;
+            try
+            {
             if (Entries.TryGetValue(key, out cached) && File.Exists(Path.Combine(cacheDir, "index.m3u8")) && File.Exists(Path.Combine(cacheDir, "meta.json")))
                 return cached;
 
@@ -259,7 +277,7 @@ public static class LocalHls
             var remoteSlots = new List<string>();
             if (string.IsNullOrWhiteSpace(videoSpec.FilePath)) remoteSlots.Add("video");
             if (audioSpec != null && string.IsNullOrWhiteSpace(audioSpec.FilePath)) remoteSlots.Add("audio");
-            var progress = new ProgressTracker(onProgress, remoteSlots.ToArray());
+            var progress = new ProgressTracker(progressHub.Report, remoteSlots.ToArray());
             progress.Phase(0.0);
             var staging = Path.Combine(CacheRoot, $"{key}.building-{Guid.NewGuid():N}");
             Directory.CreateDirectory(staging);
@@ -348,10 +366,52 @@ public static class LocalHls
             progress.Phase(1.0);
             return meta;
         }
+            finally
+            {
+                cacheLock?.Dispose();
+                gate.Release();
+            }
+        }
         finally
         {
-            cacheLock?.Dispose();
-            gate.Release();
+            unsubscribeProgress?.Invoke();
+        }
+    }
+
+    private sealed class KeyProgress
+    {
+        private readonly object _lock = new();
+        private readonly List<Action<double>> _subscribers = new();
+        public double Current { get; private set; }
+
+        public Action Subscribe(Action<double> callback)
+        {
+            double current;
+            lock (_lock)
+            {
+                _subscribers.Add(callback);
+                current = Current;
+            }
+            try { callback(current); } catch { }
+            return () =>
+            {
+                lock (_lock)
+                    _subscribers.Remove(callback);
+            };
+        }
+
+        public void Report(double value)
+        {
+            Action<double>[] subscribers;
+            lock (_lock)
+            {
+                Current = Math.Clamp(value, 0, 1);
+                subscribers = _subscribers.ToArray();
+            }
+            foreach (var subscriber in subscribers)
+            {
+                try { subscriber(Current); } catch { }
+            }
         }
     }
 

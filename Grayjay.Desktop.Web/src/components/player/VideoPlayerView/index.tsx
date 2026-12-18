@@ -326,6 +326,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     const [pendingCastLoad, setPendingCastLoad] = createSignal<CastLoadRequest | null>(null);
     let lastLoadedCastKey: string | undefined;
     const [castUpdateInFlight, setCastUpdateInFlight] = createSignal(false);
+    let castLoadAbort: AbortController | undefined;
+    let castLoadKeyInFlight: string | undefined;
     let loadedCast: { deviceId: string, source: SourceSelected } | undefined;
     let lastLocalPositionBeforeCast = Duration.fromMillis(0);
 
@@ -1692,6 +1694,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         fallbackRecovery.reset();
         currentTag = uuidv4();
         setupCancellation?.abort();
+        castLoadAbort?.abort();
         changeSource(undefined, undefined, undefined);
         document.removeEventListener('fullscreenchange', handleFullscreenChange);
         stopHideControls();
@@ -1864,7 +1867,6 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     createEffect(on(
         () => [isCasting(), casting.activeDevice.state(), pendingCastLoad(), castUpdateInFlight()] as const,
         async ([castingNow, state, req, inFlight]) => {
-            if (inFlight) return;
             if (!castingNow) return;
             // A Disconnected device here means the selected cast target was remembered after an
             // idle receiver disconnect; MediaLoad reconnects it before loading the new video.
@@ -1872,6 +1874,11 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             if (!req) return;
 
             const key = `${req.tag}|${req.source.url}|${req.source.video}|${req.source.audio}|${req.source.subtitle}|${req.resumePosition.toMillis()}|${req.qualityHeight ?? -1}`;
+            if (inFlight) {
+                if (castLoadKeyInFlight && key !== castLoadKeyInFlight)
+                    castLoadAbort?.abort();
+                return;
+            }
             if (key === lastLoadedCastKey) return;
             casting.actions.close();
             const deviceId = casting.activeDevice.device()?.id;
@@ -1883,6 +1890,9 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 && (previous.subtitle !== source.subtitle || previous.subtitleIsLocal !== source.subtitleIsLocal);
 
             setCastUpdateInFlight(true);
+            castLoadKeyInFlight = key;
+            const abort = new AbortController();
+            castLoadAbort = abort;
             try {
                 const changedSubtitle = subtitleOnly && await CastingBackend.changeSubtitle(source.subtitle, source.subtitleIsLocal);
                 if (!changedSubtitle) {
@@ -1895,12 +1905,17 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                         tag: req.tag,
                         title: req.title,
                         videoQualityHeight: req.qualityHeight
-                    });
+                    }, abort.signal);
                 }
+                if (abort.signal.aborted) return;
                 if (casting.activeDevice.device()?.id !== deviceId) return;
                 loadedCast = deviceId ? { deviceId, source: { ...source } } : undefined;
                 lastLoadedCastKey = key;
             } catch (error) {
+                if (abort.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+                    console.info("Superseded cast load aborted");
+                    return;
+                }
                 console.error("Failed to update cast playback", error);
                 if (error instanceof ExceptionModel) {
                     // The backend refuses DRM sources with a dialog; stay in cast mode and leave fullscreen so it shows.
@@ -1910,6 +1925,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     onError(`Casting failed: ${error instanceof Error ? error.message : String(error)}`, true, "generic", true);
                 }
             } finally {
+                if (castLoadAbort === abort) castLoadAbort = undefined;
+                if (castLoadKeyInFlight === key) castLoadKeyInFlight = undefined;
                 if (pendingCastLoad() === req) setPendingCastLoad(null);
                 setCastUpdateInFlight(false);
             }

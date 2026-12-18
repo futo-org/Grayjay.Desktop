@@ -74,7 +74,7 @@ export abstract class CastingBackend {
         await Backend.GET("/casting/PrepareNext?url=" + encodeURIComponent(url));
     }
 
-    static async mediaLoad(obj: { streamType: string, resumePosition: Duration, duration: Duration, sourceSelected: SourceSelected, speed?: number, tag?: string, title?: string, videoQualityHeight?: number }): Promise<void> {
+    static async mediaLoad(obj: { streamType: string, resumePosition: Duration, duration: Duration, sourceSelected: SourceSelected, speed?: number, tag?: string, title?: string, videoQualityHeight?: number }, signal?: AbortSignal): Promise<void> {
         await Backend.GET(`/casting/MediaLoad?streamType=${encodeURIComponent(obj.streamType)}` +
             `&resumePosition=${encodeURIComponent(obj.resumePosition.as("seconds"))}` +
             `&duration=${encodeURIComponent(obj.duration.as("seconds"))}` +
@@ -89,7 +89,7 @@ export abstract class CastingBackend {
             `&videoQualityHeight=${encodeURIComponent(obj.videoQualityHeight && obj.videoQualityHeight > 0 ? obj.videoQualityHeight : -1)}` +
             (obj.speed ? `&speed=${encodeURIComponent(obj.speed!)}` : "") +
             (obj.tag ? `&tag=${encodeURIComponent(obj.tag!)}` : "") +
-            (obj.title ? `&title=${encodeURIComponent(obj.title!)}` : ""));
+            (obj.title ? `&title=${encodeURIComponent(obj.title!)}` : ""), signal);
     }
 
     static async changeVolume(volume: number): Promise<void> {

@@ -51,6 +51,22 @@ namespace Grayjay.ClientServer.Controllers
             try { cts?.Cancel(); } catch { }
         }
 
+        public static void CancelPrepareNextIfNotFor(string? targetUrl)
+        {
+            CancellationTokenSource? cts = null;
+            lock (_prepareNextLock)
+            {
+                if (_prepareNextCts == null)
+                    return;
+                if (!string.IsNullOrEmpty(targetUrl) && string.Equals(_prepareNextUrl, targetUrl, StringComparison.Ordinal))
+                    return;
+                cts = _prepareNextCts;
+                _prepareNextCts = null;
+                _prepareNextUrl = null;
+            }
+            try { cts?.Cancel(); } catch { }
+        }
+
         [HttpGet]
         public List<CastingDeviceInfo> DiscoveredDevices()
         {
@@ -212,7 +228,7 @@ namespace Grayjay.ClientServer.Controllers
                 if (!IsAirPlayDirectSource(video, audio))
                     return;
 
-                var cacheIdentity = LocalHls.BuildCacheIdentity(url, videoIndex, audioIndex, false, false);
+                var cacheIdentity = LocalHls.BuildCacheIdentity(url, video, audio, false, false);
                 var prepared = await LocalHls.PrepareAsync(state, video, audio, cancellationToken, null, cacheIdentity);
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -352,6 +368,7 @@ namespace Grayjay.ClientServer.Controllers
         public static async Task LoadSourceAsync(WindowState state, CastingDevice activeDevice, string streamType, double resumePosition, double duration,
             SourceSelection selection, string? title, string thumbnailUrl, double? speed = null, CancellationToken cancellationToken = default, string? tag = null)
         {
+            CancelPrepareNextIfNotFor(state.DetailsState.VideoLoaded?.Url);
             if (activeDevice.ConnectionState.State == CastConnectionState.Disconnected)
             {
                 StateCasting.Instance.Connect(activeDevice);
@@ -412,7 +429,7 @@ namespace Grayjay.ClientServer.Controllers
                 {
                     try
                     {
-                        var cacheIdentity = LocalHls.BuildCacheIdentity(state.DetailsState.VideoLoaded?.Url, videoIndex, audioIndex, videoIsLocal, audioIsLocal);
+                        var cacheIdentity = LocalHls.BuildCacheIdentity(state.DetailsState.VideoLoaded?.Url, video, audio, videoIsLocal, audioIsLocal);
                         var prepared = await LocalHls.PrepareAsync(state, video, audio, cancellationToken,
                             progress => StateCasting.Instance.ReportCastPreparationProgress(progress), cacheIdentity);
                         var url = $"{castBase}/details/AirPlayHlsMaster?token={Uri.EscapeDataString(prepared.Token)}"

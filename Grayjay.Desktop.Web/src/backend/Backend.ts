@@ -4,8 +4,9 @@ import ExceptionModel from "./exceptions/ExceptionModel";
 
 export abstract class Backend {
  
-    static async GET(url: string) {
+    static async GET(url: string, signal?: AbortSignal) {
         const resp = await fetch(url, {
+            signal,
             headers: {
                 "WindowID": Globals.WindowID
             }
