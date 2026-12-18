@@ -1,5 +1,5 @@
 import { createContext, useContext, JSX, ParentComponent, createSignal, Accessor, batch, createMemo, onMount } from "solid-js";
-import { shuffleArray, swap } from "../utility";
+import { getBestThumbnail, proxyImage, shuffleArray, swap } from "../utility";
 import { insertRandomlyAfter, shuffleAroundIndex } from "./queueShuffle";
 import { IOrderedPlatformVideo, WatchLaterBackend } from "../backend/WatchLaterBackend";
 import { IPlatformVideo } from "../backend/models/content/IPlatformVideo";
@@ -8,6 +8,7 @@ import { SettingsBackend } from "../backend/SettingsBackend";
 import StateWebsocket from "../state/StateWebsocket";
 import { DetailsBackend, IVideoLoadResult } from "../backend/DetailsBackend";
 import UIOverlay from "../state/UIOverlay";
+import StateGlobal from "../state/StateGlobal";
 
 export enum VideoState {
     Closed = 0,
@@ -187,21 +188,58 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
         }
 
         const base = baseQueue() ?? [];
+        const thumbnailUrl = proxyImage(getBestThumbnail(video.thumbnails)?.url);
         if (base.some(item => item.url === video.url)) {
-            UIOverlay.toast("Already queued");
+            StateGlobal.toast({
+                variant: "queue-exists",
+                title: "Already in queue",
+                text: video.name,
+                meta: "This video is already in your playback queue.",
+                thumbnailUrl,
+                long: true,
+                durationMs: 4000
+            });
             return;
         }
 
+        let addedIndex = base.length;
+        let newLength = base.length + 1;
         batch(() => {
             setBaseQueue([ ...base, video ]);
             const shuffled = shuffledQueue();
             if (shuffled) {
-                setShuffledQueue(insertRandomlyAfter(shuffled, currentIndex, video));
+                const nextShuffled = insertRandomlyAfter(shuffled, currentIndex, video);
+                setShuffledQueue(nextShuffled);
+                addedIndex = nextShuffled.findIndex(x => x === video || x.url === video.url);
+                newLength = nextShuffled.length;
             }
         });
 
-        const name = video.name.length > 20 ? video.name.substring(0, 20) + "..." : video.name;
-        UIOverlay.toast("Queued [" + name + "]");
+        const positionLabel = addedIndex >= 0
+            ? `Position ${addedIndex + 1} of ${newLength} in queue`
+            : `${newLength} videos in queue`;
+        const author = video.author?.name;
+        const meta = author ? `${author}  •  ${positionLabel}` : positionLabel;
+        StateGlobal.toast({
+            variant: "queue-added",
+            title: "Added to queue",
+            text: video.name,
+            meta,
+            thumbnailUrl,
+            actions: [{
+                label: "Undo",
+                onClick: () => {
+                    const active = queue();
+                    if (!active)
+                        return;
+                    const position = active.findIndex(x => x === video || x.url === video.url);
+                    if (position >= 0)
+                        removeFromQueue(position);
+                }
+            }],
+            long: true,
+            durationMs: 6000
+        });
     };
     const removeFromQueue = (position: number) => {
         const currentIndex = index();

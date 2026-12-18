@@ -1,18 +1,11 @@
-
-.root {
+.defaultContainer {
     position: fixed;
-    top: 0px;
-    left: 0px;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0,0,0, .5);
-    display: grid;
-    align-items: center;
-    justify-content: center;
-    z-index: 5;
+    top: 65px;
+    right: 0px;
+    text-align: right;
     pointer-events: none;
+    z-index: 9998;
 }
-
 
 .toast {
     padding: 10px;
@@ -23,7 +16,7 @@
     margin-bottom: 15px;
     border-radius: 5px;
     box-shadow: 1px 1px 5px black;
-    display:table;
+    display: table;
     margin-left: auto;
 }
 .toast.showing {
@@ -43,19 +36,163 @@
     font-size: 26px;
 }
 
+.queueContainer {
+    position: fixed;
+    left: 50%;
+    bottom: 32px;
+    transform: translateX(-50%);
+    width: min(600px, calc(100vw - 48px));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
+    z-index: 9999;
+}
+
+.queueToast {
+    pointer-events: auto;
+    cursor: pointer;
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 16px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 14px 16px;
+    background: linear-gradient(135deg, rgba(25,25,29,.98), rgba(16,16,18,.98));
+    border: 1px solid rgba(255,255,255,.14);
+    border-left: 4px solid #019BE7;
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.55);
+    color: #fff;
+    overflow: hidden;
+}
+.queueToast.showing {
+    animation: queueIn 0.28s cubic-bezier(.2,.8,.2,1);
+    opacity: 1;
+}
+.queueToast.expired {
+    animation: queueOut 0.28s ease forwards;
+    opacity: 0;
+}
+.queueToast.existing {
+    border-left-color: #FFB74D;
+}
+
+.queueThumb,
+.queueThumbFallback {
+    width: 128px;
+    height: 72px;
+    border-radius: 6px;
+    flex-shrink: 0;
+    background: #000;
+    object-fit: cover;
+}
+.queueThumbFallback {
+    background: #222;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.queueBody {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    flex-grow: 1;
+    gap: 2px;
+}
+.queueEyebrowRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #4FC3F7;
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+.queueToast.existing .queueEyebrowRow {
+    color: #FFB74D;
+}
+.queueIcon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+.queueTitle {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.queueMeta {
+    font-size: 12.5px;
+    color: #A8A8B3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.queueActions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    align-self: center;
+}
+.queueActionButton {
+    cursor: pointer;
+    border: 1px solid rgba(255,255,255,.22);
+    background: rgba(255,255,255,.08);
+    color: #fff;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    transition: background .15s;
+}
+.queueActionButton:hover {
+    background: rgba(255,255,255,.16);
+}
+.queueProgress {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 100%;
+    background: #019BE7;
+    transform-origin: left;
+    animation-name: queueProgress;
+    animation-timing-function: linear;
+    animation-fill-mode: forwards;
+}
+.queueToast.existing .queueProgress {
+    background: #FFB74D;
+}
+
 @keyframes fadeIn {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 @keyframes fadeOut {
-    from {
-        opacity: 1;
-    }
-    to {
-        opacity: 0;
-    }
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+@keyframes queueIn {
+    from { opacity: 0; transform: translateY(18px) scale(.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes queueOut {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(12px); }
+}
+@keyframes queueProgress {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
 }

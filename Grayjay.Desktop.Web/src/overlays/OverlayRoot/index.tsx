@@ -25,12 +25,21 @@ import OverlayRemoteFilePicker from '../OverlayRemoteFilePicker';
 export interface OverlayContext {
 }
 
+export interface ToastActionDescriptor {
+  label: string,
+  onClick: () => void
+}
 export interface ToastDescriptor {
   icon?: string,
   title?: string,
   text: string,
   long?: boolean,
-  id?: string
+  id?: string,
+  variant?: "default" | "queue-added" | "queue-exists",
+  thumbnailUrl?: string,
+  meta?: string,
+  actions?: ToastActionDescriptor[],
+  durationMs?: number
 }
 export interface DialogDescriptorRemote {
   icon?: string,
