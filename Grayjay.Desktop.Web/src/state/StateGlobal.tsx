@@ -29,6 +29,7 @@ export interface StateGlobal {
     isDeveloper$: Resource<boolean>,
     onGlobalClick: Event1<MouseEvent>,
     toast(toastDescriptor: ToastDescriptor): void,
+    dismissToast(id?: string): void,
     reloadHome(): void,
     getSourceConfig: (id: string | undefined) => ISourceConfig | undefined,
     getSourceState: (id: string | undefined) => ISourceConfigState | undefined,
@@ -121,17 +122,24 @@ function createState() {
         }
     };
 
+    const dismissToast = (id?: string) => {
+        if (!id)
+            return;
+        setToasts(toasts$().filter((x) => x.descriptor.id !== id));
+    };
+
     const toast = (toastDescriptor: ToastDescriptor) => {
         toastDescriptor.id = (Math.random() + 1).toString(36).substring(7);
 
         const [expired$, setExpired] = createSignal(false);
         setToasts([{ descriptor: toastDescriptor, expired$: expired$ }].concat(toasts$()));
+        const duration = toastDescriptor.durationMs ?? (toastDescriptor.long ? 3000 : 1500);
         setTimeout(()=>{
         setExpired(true);
         setTimeout(()=>{
             setToasts(toasts$().filter((x)=> x.descriptor !== toastDescriptor));
         }, 600)
-        }, (toastDescriptor.long ? 3000 : 1500));
+        }, duration);
     };
 
     const [toasts$, setToasts] =  createSignal<{ descriptor: ToastDescriptor, expired$: Accessor<boolean> }[]>([]);
@@ -160,6 +168,7 @@ function createState() {
 
 
         toast: toast,
+        dismissToast: dismissToast,
         reloadHome(){
             homeResource.refetch();
         },
