@@ -26,6 +26,26 @@ namespace Grayjay.ClientServer.Helpers
             return StripUnsupportedTags(Encoding.UTF8.GetBytes("WEBVTT\n\n" + text));
         }
 
+        public static byte[] WithTimestampMap(byte[] bytes, long mpegtsTicks)
+        {
+            var text = Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n").Replace('\r', '\n');
+            var lines = text.Split('\n');
+            if (lines.Length == 0 || !lines[0].TrimStart('\uFEFF').StartsWith("WEBVTT", StringComparison.Ordinal))
+                return bytes;
+
+            var sb = new StringBuilder();
+            sb.Append("WEBVTT\n");
+            sb.Append("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:").Append(mpegtsTicks).Append('\n');
+            for (int i = 1; i < lines.Length; i++)
+            {
+                var line = lines[i];
+                if (line.TrimStart().StartsWith("X-TIMESTAMP-MAP=", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                sb.Append(line).Append('\n');
+            }
+            return Encoding.UTF8.GetBytes(sb.ToString());
+        }
+
         public static byte[] StripUnsupportedTags(byte[] bytes)
         {
             var text = Encoding.UTF8.GetString(bytes);

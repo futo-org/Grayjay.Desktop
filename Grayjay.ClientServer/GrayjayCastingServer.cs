@@ -412,22 +412,22 @@ namespace Grayjay.ClientServer
 
             AddCorsHandler("/details/Subtitle", [ "GET", "HEAD", "OPTIONS" ]);
 
-            _app.MapMethods("/details/Subtitle", [ "HEAD" ], async (HttpContext context, int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false) =>
+            _app.MapMethods("/details/Subtitle", [ "HEAD" ], async (HttpContext context, int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false, long? timestampMap = null) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
 
-                var (bytes, contentType) = await DetailsController.GetSubtitleBytesAsync(context.GetState(), subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt);
+                var (bytes, contentType) = await DetailsController.GetSubtitleBytesAsync(context.GetState(), subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt, timestampMap);
                 context.Response.Headers["Content-Length"] = bytes.Length.ToString();
                 context.Response.Headers["Content-Type"] = contentType;
                 return Results.StatusCode(200);
             });
 
-            _app.MapGet("/details/Subtitle", async (HttpContext context, int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false) =>
+            _app.MapGet("/details/Subtitle", async (HttpContext context, int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false, long? timestampMap = null) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
                 Logger.d(nameof(GrayjayCastingServer), $"Subtitle requested (index={subtitleIndex}, asVtt={asVtt}) from {context.Connection.RemoteIpAddress}");
 
-                var (bytes, contentType) = await DetailsController.GetSubtitleBytesAsync(context.GetState(), subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt);
+                var (bytes, contentType) = await DetailsController.GetSubtitleBytesAsync(context.GetState(), subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt, timestampMap);
                 return Results.File(bytes, contentType);
             });
 
@@ -437,15 +437,17 @@ namespace Grayjay.ClientServer
                 HttpContext context,
                 int subtitleIndex,
                 bool subtitleIsLocal = false,
-                string? modifierId = null) =>
+                string? modifierId = null,
+                double? videoDuration = null,
+                long? timestampMap = null) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
 
                 var state = context.GetState();
                 var baseUri = $"{context.Request.Scheme}://{context.Request.Host.Value}";
-                var subtitleUrl = BuildSubtitleUrl(baseUri, state, subtitleIndex, subtitleIsLocal, modifierId) + "&asVtt=true";
+                var subtitleUrl = BuildSubtitleUrl(baseUri, state, subtitleIndex, subtitleIsLocal, modifierId, timestampMap) + "&asVtt=true";
 
-                var dur = GetVideoDurationSecondsOrFallback(state);
+                var dur = videoDuration.HasValue && videoDuration.Value > 0 ? videoDuration.Value : GetVideoDurationSecondsOrFallback(state);
                 var m3u8 = GenerateSingleSegmentSubtitlePlaylist(subtitleUrl, dur);
 
                 context.Response.Headers["Content-Length"] = m3u8.Length.ToString();
@@ -457,16 +459,18 @@ namespace Grayjay.ClientServer
                 HttpContext context,
                 int subtitleIndex,
                 bool subtitleIsLocal = false,
-                string? modifierId = null) =>
+                string? modifierId = null,
+                double? videoDuration = null,
+                long? timestampMap = null) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
                 Logger.d(nameof(GrayjayCastingServer), $"SubtitleHLS requested (subtitleIndex={subtitleIndex}) from {context.Connection.RemoteIpAddress}");
 
                 var state = context.GetState();
                 var baseUri = $"{context.Request.Scheme}://{context.Request.Host.Value}";
-                var subtitleUrl = BuildSubtitleUrl(baseUri, state, subtitleIndex, subtitleIsLocal, modifierId) + "&asVtt=true";
+                var subtitleUrl = BuildSubtitleUrl(baseUri, state, subtitleIndex, subtitleIsLocal, modifierId, timestampMap) + "&asVtt=true";
 
-                var dur = GetVideoDurationSecondsOrFallback(state);
+                var dur = videoDuration.HasValue && videoDuration.Value > 0 ? videoDuration.Value : GetVideoDurationSecondsOrFallback(state);
                 var m3u8 = GenerateSingleSegmentSubtitlePlaylist(subtitleUrl, dur);
 
                 return Results.Content(m3u8, "application/x-mpegurl");
@@ -475,7 +479,7 @@ namespace Grayjay.ClientServer
 
         }
 
-        private static string BuildSubtitleUrl(string baseUri, WindowState state, int subtitleIndex, bool subtitleIsLocal, string? modifierId)
+        private static string BuildSubtitleUrl(string baseUri, WindowState state, int subtitleIndex, bool subtitleIsLocal, string? modifierId, long? timestampMap = null)
         {
             var url = $"{baseUri}/Details/Subtitle?subtitleIndex={subtitleIndex}" +
                     $"&subtitleIsLocal={subtitleIsLocal}" +
@@ -488,6 +492,9 @@ namespace Grayjay.ClientServer
 
             if (!string.IsNullOrEmpty(modifierId))
                 url += $"&modifierId={Uri.EscapeDataString(modifierId)}";
+
+            if (timestampMap.HasValue)
+                url += $"&timestampMap={timestampMap.Value}";
 
             return url;
         }

@@ -2336,6 +2336,154 @@ namespace Grayjay.ClientServer.Controllers
             return certificate;
         }
 
+        private sealed record HlsSubtitleTiming(double DurationSeconds, long? TimestampMapMpegts);
+
+        private static string BuildSubtitleHlsUrl(string baseUri, WindowState state, int subtitleIndex, bool subtitleIsLocal, string? modifierId, HlsSubtitleTiming? timing)
+        {
+            var url = $"{baseUri}/Details/SubtitleHLS?subtitleIndex={subtitleIndex}"
+                + $"&subtitleIsLocal={subtitleIsLocal}"
+                + $"&windowId={Uri.EscapeDataString(state.WindowID)}"
+                + (!string.IsNullOrEmpty(modifierId) ? $"&modifierId={Uri.EscapeDataString(modifierId)}" : "");
+            if (timing != null)
+            {
+                url += $"&videoDuration={timing.DurationSeconds.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture)}";
+                if (timing.TimestampMapMpegts.HasValue)
+                    url += $"&timestampMap={timing.TimestampMapMpegts.Value}";
+            }
+            return url;
+        }
+
+        private static async Task<HlsSubtitleTiming?> ProbeHlsSubtitleTimingFromMasterAsync(IReadOnlyList<Parsers.HLS.VariantPlaylistReference> variants, IRequestModifier? modifier)
+        {
+            try
+            {
+                var vref = variants.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v.Url));
+                if (vref == null)
+                    return null;
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var res = await Task.Run(() => ModifierHttp.GetBytes(
+                    new ManagedHttpClient(), vref.Url, modifier, new Grayjay.Engine.Models.HttpHeaders(), cancel: cts.Token), cts.Token);
+                if (!res.IsOk)
+                    return null;
+                var variant = Parsers.HLS.ParseVariantPlaylist(Encoding.UTF8.GetString(res.Bytes), res.FinalUrl);
+                return await ProbeHlsSubtitleTimingFromVariantAsync(variant, modifier);
+            }
+            catch (Exception ex)
+            {
+                Logger.w(nameof(DetailsController), "Could not probe HLS subtitle timing: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static async Task<HlsSubtitleTiming?> ProbeHlsSubtitleTimingFromVariantAsync(Parsers.HLS.VariantPlaylist variant, IRequestModifier? modifier)
+        {
+            try
+            {
+                var segments = variant.Segments.OfType<Parsers.HLS.MediaSegment>().ToList();
+                if (segments.Count == 0)
+                    return null;
+                double duration = 0;
+                foreach (var segment in segments)
+                    duration += segment.Duration;
+                if (duration <= 0 || double.IsNaN(duration) || double.IsInfinity(duration))
+                    return null;
+
+                long? timestampMap = null;
+                var firstUri = segments[0].Uri;
+                bool hasDiscontinuity = variant.Segments.Any(s => s is Parsers.HLS.DiscontinuitySegment);
+                if (!hasDiscontinuity && !string.IsNullOrWhiteSpace(firstUri)
+                    && Uri.TryCreate(firstUri, UriKind.Absolute, out var firstUriParsed)
+                    && (firstUriParsed.Scheme == Uri.UriSchemeHttp || firstUriParsed.Scheme == Uri.UriSchemeHttps))
+                {
+                    timestampMap = await Task.Run(() => ProbeFirstVideoPts(firstUri, modifier));
+                }
+                return new HlsSubtitleTiming(duration, timestampMap);
+            }
+            catch (Exception ex)
+            {
+                Logger.w(nameof(DetailsController), "Could not inspect HLS variant timing: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static long? ProbeFirstVideoPts(string segmentUrl, IRequestModifier? modifier)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var res = ModifierHttp.GetStream(new ManagedHttpClient(), segmentUrl, modifier, new Grayjay.Engine.Models.HttpHeaders(), cts.Token);
+                using (res.Stream)
+                {
+                    if (!res.IsOk)
+                        return null;
+                    var buffer = new byte[96 * 1024];
+                    int total = 0;
+                    while (total < buffer.Length)
+                    {
+                        int read = res.Stream.Read(buffer, total, buffer.Length - total);
+                        if (read <= 0) break;
+                        total += read;
+                    }
+                    return TryParseFirstVideoPts(buffer, total);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.w(nameof(DetailsController), "Could not probe HLS video PTS: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static long? TryParseFirstVideoPts(byte[] data, int length)
+        {
+            if (length < 188 || data.Length < length)
+                return null;
+            int syncOffset = -1;
+            for (int i = 0; i < Math.Min(188, length - 188 + 1); i++)
+            {
+                if (data[i] == 0x47 && i + 188 < length && data[i + 188] == 0x47
+                    && (i + 376 >= length || data[i + 376] == 0x47))
+                {
+                    syncOffset = i;
+                    break;
+                }
+            }
+            if (syncOffset < 0)
+                return null;
+
+            for (int off = syncOffset; off + 188 <= length; off += 188)
+            {
+                if (data[off] != 0x47)
+                    break;
+                bool pusi = (data[off + 1] & 0x40) != 0;
+                if (!pusi)
+                    continue;
+                int afc = (data[off + 3] >> 4) & 0x03;
+                int p = off + 4;
+                if ((afc & 2) != 0)
+                {
+                    if (p >= off + 188) continue;
+                    p += 1 + data[p];
+                }
+                if ((afc & 1) == 0 || p + 14 > off + 188)
+                    continue;
+                if (data[p] != 0 || data[p + 1] != 0 || data[p + 2] != 1)
+                    continue;
+                int streamId = data[p + 3];
+                if (streamId < 0xE0 || streamId > 0xEF)
+                    continue;
+                if ((data[p + 7] & 0x80) == 0)
+                    continue;
+                long pts = (((long)(data[p + 9] & 0x0E)) << 29)
+                    | (((long)data[p + 10]) << 22)
+                    | (((long)(data[p + 11] & 0xFE)) << 14)
+                    | (((long)data[p + 12]) << 7)
+                    | (((long)data[p + 13]) >> 1);
+                return pts;
+            }
+            return null;
+        }
+
         [HttpGet]
         public async Task<IActionResult> SourceHLS(int videoIndex = -1, int audioIndex = -1, int subtitleIndex = -1, bool subtitleIsLocal = false, bool isLoopback = true, string? modifierId = null)
         {
@@ -2431,6 +2579,9 @@ namespace Grayjay.ClientServer.Controllers
                             master.VariantPlaylistsRefs = new List<Parsers.HLS.VariantPlaylistReference> { nearest.Vref };
                     }
                 }
+                HlsSubtitleTiming? subtitleTiming = subtitleIndex >= 0
+                    ? await ProbeHlsSubtitleTimingFromMasterAsync(master.VariantPlaylistsRefs, modifier)
+                    : null;
                 ProxyController.ProxyHLSMasterPlaylist(baseUri, master, proxyMedia: true, modifierId: modifierId, windowId: state.WindowID);
                 AddSelectedAudio(master);
                 if (subtitleIndex < 0)
@@ -2438,11 +2589,7 @@ namespace Grayjay.ClientServer.Controllers
 
                 var subsGroupId = "gj-subs";
                 while (master.MediaRenditions.Any(r => r.GroupId == subsGroupId)) subsGroupId += "-external";
-                var subsPlaylist =
-                    $"{baseUri}/Details/SubtitleHLS?subtitleIndex={subtitleIndex}"
-                    + $"&subtitleIsLocal={subtitleIsLocal}"
-                    + $"&windowId={state.WindowID}"
-                    + (!string.IsNullOrEmpty(modifierId) ? $"&modifierId={Uri.EscapeDataString(modifierId)}" : "");
+                var subsPlaylist = BuildSubtitleHlsUrl(baseUri, state, subtitleIndex, subtitleIsLocal, modifierId, subtitleTiming);
 
                 master.MediaRenditions.Add(new Parsers.HLS.MediaRendition(
                     type: "SUBTITLES",
@@ -2473,11 +2620,20 @@ namespace Grayjay.ClientServer.Controllers
                 }
 
                 var subsGroupId = "gj-subs";
-                var subsPlaylist =
-                    $"{baseUri}/Details/SubtitleHLS?subtitleIndex={subtitleIndex}"
-                    + $"&subtitleIsLocal={subtitleIsLocal}"
-                    + $"&windowId={state.WindowID}"
-                    + (!string.IsNullOrEmpty(modifierId) ? $"&modifierId={Uri.EscapeDataString(modifierId)}" : "");
+                HlsSubtitleTiming? fallbackSubtitleTiming = null;
+                if (subtitleIndex >= 0)
+                {
+                    try
+                    {
+                        var candidateVariant = Parsers.HLS.ParseVariantPlaylist(body, finalUrl);
+                        fallbackSubtitleTiming = await ProbeHlsSubtitleTimingFromVariantAsync(candidateVariant, modifier);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.w(nameof(DetailsController), "Could not parse HLS variant for subtitle timing: " + ex.Message);
+                    }
+                }
+                var subsPlaylist = BuildSubtitleHlsUrl(baseUri, state, subtitleIndex, subtitleIsLocal, modifierId, fallbackSubtitleTiming);
 
                 var proxiedVariant =
                     $"{baseUri}/proxy/HLS?url={HttpUtility.UrlEncode(finalUrl)}&proxyMedia=true"
@@ -3394,10 +3550,16 @@ namespace Grayjay.ClientServer.Controllers
             return state.LocalMedia.RegisterFile(source.FilePath, string.IsNullOrWhiteSpace(source.Format) ? "text/vtt" : source.Format);
         }
 
-        public static async Task<(byte[] Bytes, string ContentType)> GetSubtitleBytesAsync(WindowState state, int subtitleIndex, bool subtitleIsLocal, string? modifierId = null, string? localMediaId = null, bool asVtt = false)
+        public static async Task<(byte[] Bytes, string ContentType)> GetSubtitleBytesAsync(WindowState state, int subtitleIndex, bool subtitleIsLocal, string? modifierId = null, string? localMediaId = null, bool asVtt = false, long? timestampMap = null)
         {
             var (bytes, contentType) = await GetRawSubtitleBytesAsync(state, subtitleIndex, subtitleIsLocal, modifierId, localMediaId);
-            if (asVtt) return (VttHelper.ToWebVtt(contentType, bytes), "text/vtt");
+            if (asVtt)
+            {
+                var vtt = VttHelper.ToWebVtt(contentType, bytes);
+                if (timestampMap.HasValue)
+                    vtt = VttHelper.WithTimestampMap(vtt, timestampMap.Value);
+                return (vtt, "text/vtt");
+            }
             return (VttHelper.IsVtt(contentType, bytes) ? VttHelper.StripUnsupportedTags(bytes) : bytes, contentType);
         }
 
@@ -3507,17 +3669,17 @@ namespace Grayjay.ClientServer.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> Subtitle(int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false)
+        public async Task<IActionResult> Subtitle(int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false, long? timestampMap = null)
         {
             Response.Headers["Access-Control-Allow-Origin"] = "*";
 
             var state = this.State();
-            var (bytes, ct) = await GetSubtitleBytesAsync(state, subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt);
+            var (bytes, ct) = await GetSubtitleBytesAsync(state, subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt, timestampMap);
             return File(bytes, ct);
         }
 
         [HttpGet]
-        public IActionResult SubtitleHLS(int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null)
+        public IActionResult SubtitleHLS(int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, double? videoDuration = null, long? timestampMap = null)
         {
             Response.Headers["Access-Control-Allow-Origin"] = "*";
 
@@ -3532,7 +3694,8 @@ namespace Grayjay.ClientServer.Controllers
 
             if (subtitleIsLocal) subtitleUrl += $"&localMediaId={RegisterLocalSubtitle(state, subtitleIndex)}";
             subtitleUrl += "&asVtt=true";
-            var dur = TryGetVideoDurationSeconds(state) ?? 86400.0;
+            if (timestampMap.HasValue) subtitleUrl += $"&timestampMap={timestampMap.Value}";
+            var dur = videoDuration.HasValue && videoDuration.Value > 0 ? videoDuration.Value : (TryGetVideoDurationSeconds(state) ?? 86400.0);
             var m3u8 = GenerateSubtitleMediaPlaylist(subtitleUrl, dur);
 
             return Content(m3u8, "application/x-mpegurl");
