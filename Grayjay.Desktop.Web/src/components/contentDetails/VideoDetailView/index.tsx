@@ -309,6 +309,13 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             return result;
         }
     });
+    const selectedQualityHeight$ = createMemo(() => {
+        const qualities = videoSourceQualities$();
+        const idx = videoQuality$();
+        if (!qualities || idx < 0 || idx >= qualities.length) return undefined;
+        const height = qualities[idx]?.height;
+        return (typeof height === "number" && height > 0) ? height : undefined;
+    });
 
     const COMMENT_SECTION_POLYCENTRIC = 0;
     const COMMENT_SECTION_PLATFORM = 1;
@@ -337,10 +344,9 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             return undefined;
         }
     };
-    const setPreferredSubtitleLanguage = (language?: string) => {
-        if (!language)
-            return;
+    const setPreferredSubtitleLanguage = (language: string | undefined) => {
         try {
+            if (!language) return;
             localStorage.setItem(SUBTITLE_LANGUAGE_KEY, language);
         } catch { }
     };
@@ -440,6 +446,14 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             return index + 1;
         }
     };
+
+    const nextQueueVideo$ = createMemo(() => {
+        const currentIndex = video?.index();
+        const nextIndex = nextVideoIndex();
+        if (currentIndex === undefined || nextIndex === undefined || nextIndex === currentIndex)
+            return undefined;
+        return video?.queue()?.[nextIndex];
+    });
 
     const handleEnded = async () => {
         const currentIndex = video?.index();
@@ -994,8 +1008,13 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     };
 
     function getAutoQualityLabel() {
-        return ((playerQuality$() && playerQuality$() >= 0 && videoSourceQualities$().length > playerQuality$()) ? 
-                            "Auto (" + videoSourceQualities$()[playerQuality$()].width + "x" + videoSourceQualities$()[playerQuality$()].height +")" : "Auto");
+        const qualities = videoSourceQualities$();
+        const level = playerQuality$();
+        if (!qualities || level === undefined || level < 0) return "Auto";
+        // Backend qualities are sorted highest-first; hls.js levels are sorted lowest-first.
+        const index = qualities.length - 1 - level;
+        const quality = qualities[index];
+        return quality ? `Auto (${quality.width}x${quality.height})` : "Auto";
     }
 
     const availableVideoLanguages$ = createMemo(()=>{
@@ -1253,8 +1272,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                 } as IMenuItemGroup : undefined,
                 (videoSourceQualities$() && videoSourceQualities$().length > 0) ? {
                     key: "Video Quality (" + (videoSourceQualities$().length) + ")",
-                    value: (videoQuality$() == -1) ? "Auto" : 
-                        ((videoQuality$()) ? (videoSourceQualities$()[videoQuality$()].width + "x" + videoSourceQualities$()[videoQuality$()].height) : undefined),
+                    value: (videoQuality$() == -1 || !videoSourceQualities$()[videoQuality$()]) ? "Auto" : 
+                        (videoSourceQualities$()[videoQuality$()].width + "x" + videoSourceQualities$()[videoQuality$()].height),
                     type: "group",
                     subMenu: {
                         title: "Stream qualities",
@@ -1264,17 +1283,23 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             type: "option",
                             onSelected: (val: any) => {
                                 setVideoQuality(-1);
+                                if (casting.activeDevice.device()) {
+                                    videoPlayerViewHandle$()?.changeCastQuality(undefined);
+                                }
                             },
                             isSelected: videoQuality$() == -1
                         } as IMenuItemOption].concat( 
                         (videoSourceQualities$().map((x: any) => {
                             const index = videoSourceQualities$().indexOf(x);
                             return {
-                                name: x.name,
+                                name: x.name + (x.width && x.height ? ` (${x.width}x${x.height})` : ""),
                                 value: x.width + "x" + x.height,
                                 type: "option",
                                 onSelected: (val: any) => {
                                     setVideoQuality(index);
+                                    if (casting.activeDevice.device()) {
+                                        videoPlayerViewHandle$()?.changeCastQuality(x?.height);
+                                    }
                                 },
                                 isSelected: videoQuality$() == index
                             } as IMenuItemOption
@@ -1824,6 +1849,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     <div style="height: 100%;" ref={videoContainer}>
                         <VideoPlayerView ref={setVideoPlayerContainerRef}
                             video={videoLoaded$()}
+                            nextVideoUrl={nextQueueVideo$()?.url}
                             chapters={((!isMinimized()) ? videoChapters$() : undefined) ?? undefined}
                             eventMoved={eventMoved}
                             eventRestart={eventRestart}
@@ -1862,6 +1888,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             source={videoSource$()}
                             onReady={setVideoPlayerViewHandle}
                             sourceQuality={videoQuality$()}
+                            sourceQualityHeight={selectedQualityHeight$()}
                             onPlayerQualityChanged={(number)=>{setPlayerQuality(number)}}
                             umpVideoKey={umpVideoKey$()}
                             umpAudioKey={umpAudioKey$()}

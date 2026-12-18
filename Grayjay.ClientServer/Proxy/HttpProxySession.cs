@@ -106,6 +106,47 @@ namespace Grayjay.ClientServer.Proxy
             return fb.ToArray();
         }
 
+        private static string BuildSyntheticContentRange(string requestedRange, HttpHeaders responseHeaders)
+        {
+            // Request modifiers may rewrite a Range header into a query parameter. Some origins
+            // (e.g. googlevideo) then answer 200 OK with only the requested bytes. Synthesize a
+            // standards-compliant 206 Content-Range, deriving the total length when possible.
+            var range = requestedRange.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)
+                ? requestedRange.Substring("bytes=".Length)
+                : requestedRange;
+            var rangeParts = range.Split('-', 2);
+            if (!long.TryParse(rangeParts[0], out var start) || start < 0)
+                return $"bytes 0-{Math.Max(0, GetContentLength(responseHeaders) - 1)}/{Math.Max(1, GetContentLength(responseHeaders))}";
+
+            long? requestedEnd = null;
+            if (rangeParts.Length > 1 && !string.IsNullOrWhiteSpace(rangeParts[1]) && long.TryParse(rangeParts[1], out var parsedEnd) && parsedEnd >= start)
+                requestedEnd = parsedEnd;
+
+            long? contentLength = null;
+            if (responseHeaders.TryGetFirst("content-length", out var lengthValue) && long.TryParse(lengthValue, out var parsedLength) && parsedLength >= 0)
+                contentLength = parsedLength;
+
+            if (contentLength is long bodyLength && bodyLength > 0)
+            {
+                var actualEnd = start + bodyLength - 1;
+                // For an open-ended request (bytes=start-), the response contains the rest of the resource.
+                var total = requestedEnd.HasValue ? Math.Max(actualEnd + 1, requestedEnd.Value + 1) : actualEnd + 1;
+                return $"bytes {start}-{actualEnd}/{total}";
+            }
+
+            if (requestedEnd.HasValue)
+                return $"bytes {start}-{requestedEnd.Value}/*";
+
+            return $"bytes {start}-/*";
+        }
+
+        private static int GetContentLength(HttpHeaders headers)
+        {
+            if (headers.TryGetFirst("content-length", out var value) && int.TryParse(value, out var length) && length > 0)
+                return length;
+            return 1;
+        }
+
         public async Task RunAsync()
         {
             using var clientStream = new HttpProxyStream(_stream);
@@ -300,8 +341,7 @@ namespace Grayjay.ClientServer.Proxy
                                 !incomingRequest.Headers.Contains("range"))
                             {
                                 returnedResponse.StatusCode = 206;
-                                var rangeParts = initialHeaders["range"]!.Substring("bytes=".Length).Split("-");
-                                returnedResponse.Headers["content-range"] = $"bytes {rangeParts[0]}-{rangeParts[1]}/*";
+                                returnedResponse.Headers["content-range"] = BuildSyntheticContentRange(initialHeaders["range"]!, returnedResponse.Headers);
                             }
 
                             //TODO: Follow redirects ignored for impersonated requests
@@ -395,8 +435,7 @@ namespace Grayjay.ClientServer.Proxy
                         if(returnedResponse.StatusCode == 200 && registryEntry.RequestModifier != null && initialHeaders != null && initialHeaders.Contains("range") && !incomingRequest.Headers.Contains("range"))
                         {
                             returnedResponse.StatusCode = 206;
-                            var rangeParts = initialHeaders["range"]!.Substring("bytes=".Length).Split("-");
-                            returnedResponse.Headers.Add("content-range", $"bytes {rangeParts[0]}-{rangeParts[1]}/*");
+                            returnedResponse.Headers["content-range"] = BuildSyntheticContentRange(initialHeaders["range"]!, returnedResponse.Headers);
                         }
 
                         var shouldFollowRedirect = _redirectStatusCodes.Contains(returnedResponse.StatusCode) && registryEntry.FollowRedirects && returnedResponse.Headers.Contains("location");

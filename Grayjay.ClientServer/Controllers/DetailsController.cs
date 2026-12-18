@@ -51,6 +51,7 @@ namespace Grayjay.ClientServer.Controllers
         {
             public PlatformPostDetails PostLoaded { get; set; }
             public PlatformVideoDetails VideoLoaded { get; set; }
+            public int? VideoQualityHeight { get; set; }
             public VideoLocal VideoLocal { get; set; }
             public Subscription VideoSubscription { get; set; }
             public DBHistoryIndex VideoHistoryIndex { get; set; }
@@ -1074,20 +1075,30 @@ namespace Grayjay.ClientServer.Controllers
                 return new List<VideoQuality>();
             if(video is HLSManifestSource hlsVideo)
             {
-                var hlsResponse = _qualityClient.GET(hlsVideo.Url, new Engine.Models.HttpHeaders());
-                if (!hlsResponse.IsOk)
-                    return new List<VideoQuality>();
-                string hlsContent = hlsResponse.Body.AsString();
-                if (Parsers.HLS.IsMediaPlaylist(hlsContent))
-                    return new List<VideoQuality>();
-                var hlsManifest = Parsers.HLS.ParseMasterPlaylist(hlsContent, hlsVideo.Url);
-                return hlsManifest.GetVideoSources().Select(x => new VideoQuality()
+                try
                 {
-                    Name = $"({x.Width}x{x.Height}) " + x.Name,
-                    Width = x.Width,
-                    Height = x.Height
-                }).ToList();
-
+                    var modifier = hlsVideo.HasRequestModifier ? hlsVideo.GetRequestModifier() : null;
+                    var hlsResult = ModifierHttp.GetBytes(_qualityClient, hlsVideo.Url, modifier, new Engine.Models.HttpHeaders());
+                    if (!hlsResult.IsOk)
+                        return new List<VideoQuality>();
+                    string hlsContent = Encoding.UTF8.GetString(hlsResult.Bytes);
+                    if (Parsers.HLS.IsMediaPlaylist(hlsContent))
+                        return new List<VideoQuality>();
+                    var hlsManifest = Parsers.HLS.ParseMasterPlaylist(hlsContent, hlsResult.FinalUrl ?? hlsVideo.Url);
+                    return hlsManifest.GetVideoSources()
+                        .OrderByDescending(x => x.Height)
+                        .ThenByDescending(x => x.Bitrate)
+                        .Select(x => new VideoQuality()
+                        {
+                            Name = x.Height > 0 ? $"{x.Height}p" : (string.IsNullOrWhiteSpace(x.Name) ? $"{x.Width}x{x.Height}" : x.Name),
+                            Width = x.Width,
+                            Height = x.Height
+                        }).ToList();
+                }
+                catch
+                {
+                    return new List<VideoQuality>();
+                }
             }
             return new List<VideoQuality>();
         }
@@ -2398,6 +2409,28 @@ namespace Grayjay.ClientServer.Controllers
             {
                 var master = Parsers.HLS.ParseMasterPlaylist(body, finalUrl);
                 if (master.VariantPlaylistsRefs.Count == 0) throw new InvalidDataException("Expected an HLS master playlist.");
+                if ((proxySettings?.ExposeLocalAsAny ?? false) && state.DetailsState.VideoQualityHeight is int wantedHeight && wantedHeight > 0 && master.VariantPlaylistsRefs.Count > 1)
+                {
+                    static int VariantHeight(Parsers.HLS.VariantPlaylistReference vref)
+                    {
+                        var resolution = vref.StreamInfo?.Resolution;
+                        if (string.IsNullOrWhiteSpace(resolution)) return 0;
+                        var parts = resolution.Split('x');
+                        return parts.Length >= 2 && int.TryParse(parts[1], out var h) ? h : 0;
+                    }
+                    var variants = master.VariantPlaylistsRefs
+                        .Select(vref => (Vref: vref, Height: VariantHeight(vref)))
+                        .ToList();
+                    var exact = variants.Where(v => v.Height == wantedHeight).Select(v => v.Vref).ToList();
+                    if (exact.Count > 0)
+                        master.VariantPlaylistsRefs = exact;
+                    else
+                    {
+                        var nearest = variants.Where(v => v.Height > 0).OrderBy(v => Math.Abs(v.Height - wantedHeight)).FirstOrDefault();
+                        if (nearest.Vref != null)
+                            master.VariantPlaylistsRefs = new List<Parsers.HLS.VariantPlaylistReference> { nearest.Vref };
+                    }
+                }
                 ProxyController.ProxyHLSMasterPlaylist(baseUri, master, proxyMedia: true, modifierId: modifierId, windowId: state.WindowID);
                 AddSelectedAudio(master);
                 if (subtitleIndex < 0)

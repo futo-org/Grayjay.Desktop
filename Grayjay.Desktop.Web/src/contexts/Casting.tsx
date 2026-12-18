@@ -43,8 +43,12 @@ export interface CastingContextValue {
         volume: Accessor<number>,
         speed: Accessor<number>,
         state: Accessor<CastConnectionState>,
-        mediaItemEnd: Accessor<boolean>
+        mediaItemEnd: Accessor<boolean>,
+        preparationProgress: Accessor<number | undefined>,
+        remoteCommand: Accessor<{ command: string, seq: number } | undefined>
     };
+    airplayPin: Accessor<{ name: string, retry: boolean } | undefined>;
+    airplayPassword: Accessor<{ name: string, retry: boolean } | undefined>;
     dialogState: Accessor<CastingDialogState>;
     discoveredDevices: Accessor<CastingDeviceInfo[]>;
     pinnedDevices: Accessor<CastingDeviceInfo[]>;
@@ -56,6 +60,8 @@ export interface CastingContextValue {
         disconnect: () => void;
         addPinnedDevice: (castingDeviceInfo: CastingDeviceInfo) => void;
         removePinnedDevice: (castingDeviceInfo: CastingDeviceInfo) => void;
+        enterPin: (pin: string) => void;
+        enterPassword: (password: string) => void;
     }
 };
 
@@ -68,8 +74,13 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
     const [dialogState, setDialogState] = createSignal<CastingDialogState>(CastingDialogState.Closed);
     const [discoveredDevices, setDiscoveredDevices] = createSignal<CastingDeviceInfo[]>([]);
     const [pinnedDevices, setPinnedDevices] = createSignal<CastingDeviceInfo[]>([]);
+    const [airplayPin, setAirplayPin] = createSignal<{ name: string, retry: boolean }>();
+    const [airplayPassword, setAirplayPassword] = createSignal<{ name: string, retry: boolean }>();
 
     const [activeDevice, setActiveDevice] = createSignal<CastingDeviceInfo>();
+    const [preparationProgress, setPreparationProgress] = createSignal<number>();
+    const [remoteCommand, setRemoteCommand] = createSignal<{ command: string, seq: number }>();
+    let remoteSeq = 0;
     const [isPlaying, setIsPlaying] = createSignal(false);
     const [duration, setDuration] = createSignal(Duration.fromMillis(0));
     const [time, setTime] = createSignal(Duration.fromMillis(0));
@@ -110,6 +121,9 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
         batch(() => {
             setState(CastConnectionState.Disconnected);
             setActiveDevice(undefined);
+            setPreparationProgress(undefined);
+            setAirplayPin(undefined);
+            setAirplayPassword(undefined);
             setDialogState(CastingDialogState.Closed);
         });
 
@@ -123,8 +137,16 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
         await CastingBackend.removePinnedDevice(deviceInfo);
         setPinnedDevices(pinnedDevices().filter(v => v.id !== deviceInfo.id));
     };
+    const enterPin = async (pin: string) => {
+        await CastingBackend.enterPin(pin);
+    };
+    const enterPassword = async (password: string) => {
+        await CastingBackend.enterPassword(password);
+    };
 
     const value: CastingContextValue = {
+        airplayPin,
+        airplayPassword,
         dialogState,
         discoveredDevices,
         pinnedDevices,
@@ -136,7 +158,9 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
             volume,
             speed,
             state,
-            mediaItemEnd
+            mediaItemEnd,
+            preparationProgress,
+            remoteCommand
         },
         actions: {
             open,
@@ -145,7 +169,9 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
             connect,
             disconnect,
             addPinnedDevice,
-            removePinnedDevice
+            removePinnedDevice,
+            enterPin,
+            enterPassword
         }
     };
 
@@ -176,7 +202,28 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
         StateWebsocket.registerHandlerNew("activeDeviceSpeedChanged", (packet) => setSpeed(packet.payload), this);
         StateWebsocket.registerHandlerNew("activeDeviceStateChanged", (packet) => setState(packet.payload), this);
         StateWebsocket.registerHandlerNew("activeDeviceMediaItemEnded", (_) => setMediaItemEnd(v => !v), this);
+        StateWebsocket.registerHandlerNew("activeDevicePinRequired", (packet) => setAirplayPin(packet.payload ?? undefined), this);
+        StateWebsocket.registerHandlerNew("activeDevicePasswordRequired", (packet) => setAirplayPassword(packet.payload ?? undefined), this);
+        StateWebsocket.registerHandlerNew("activeDevicePreparationProgress", (packet) => setPreparationProgress(packet.payload === null || packet.payload === undefined ? undefined : packet.payload), this);
+        StateWebsocket.registerHandlerNew("activeDeviceRemoteCommand", (packet) => setRemoteCommand({ command: String(packet.payload), seq: ++remoteSeq }), this);
         StateWebsocket.registerHandlerNew("discoveredDevicesUpdated", (packet) => setDiscoveredDevices(packet.payload), this);
+
+        try {
+            const snapshot = await CastingBackend.activeDeviceSnapshot();
+            if (snapshot?.device) {
+                batch(() => {
+                    setActiveDevice(snapshot.device);
+                    setState(snapshot.state as CastConnectionState);
+                    setIsPlaying(snapshot.isPlaying);
+                    setTime(Duration.fromMillis(snapshot.time * 1000));
+                    setDuration(Duration.fromMillis(snapshot.duration * 1000));
+                    setVolume(snapshot.volume ?? 1);
+                    setSpeed(snapshot.speed ?? 1);
+                });
+            }
+        } catch (e) {
+            console.warn("Failed to get active casting device.", e);
+        }
     });
 
     onCleanup(() => {
@@ -188,6 +235,10 @@ export const CastingProvider: ParentComponent<CastingContextProps> = (props) => 
         StateWebsocket.unregisterHandler("activeDeviceSpeedChanged", this);
         StateWebsocket.unregisterHandler("activeDeviceStateChanged", this);
         StateWebsocket.unregisterHandler("activeDeviceMediaItemEnded", this);
+        StateWebsocket.unregisterHandler("activeDevicePinRequired", this);
+        StateWebsocket.unregisterHandler("activeDevicePasswordRequired", this);
+        StateWebsocket.unregisterHandler("activeDevicePreparationProgress", this);
+        StateWebsocket.unregisterHandler("activeDeviceRemoteCommand", this);
         StateWebsocket.unregisterHandler("discoveredDevicesUpdated", this);
     });
 

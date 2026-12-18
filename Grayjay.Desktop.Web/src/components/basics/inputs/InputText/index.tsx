@@ -22,6 +22,7 @@ interface InputTextProps {
     label?: string;
     showClearButton?: boolean;
     error?: string | null | undefined;
+    password?: boolean;
     focusable?: boolean;
     id?: string;
     onBack?: (el: HTMLElement, inputSource: InputSource) => boolean;
@@ -124,7 +125,7 @@ const InputText: Component<InputTextProps> = (props) => {
                             {props.label}
                         </div>
                     </Show>
-                    <input type="text"
+                    <input type={props.password ? "password" : "text"}
                         autocomplete='off'
                         id={props.id}
                         ref={inputElement} 

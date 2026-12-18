@@ -6,6 +6,7 @@ using Grayjay.ClientServer.Proxy;
 using Grayjay.ClientServer.Sabr;
 using Grayjay.ClientServer.Sabr.Cast;
 using Grayjay.ClientServer.States;
+using Grayjay.ClientServer.Transcoding;
 using Grayjay.Desktop.POC;
 using Grayjay.Engine.Models.Video.Additions;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -64,6 +65,12 @@ namespace Grayjay.ClientServer
             });
 
             _app = builder.Build();
+
+            _app.Use(async (context, next) =>
+            {
+                context.Response.Headers["Access-Control-Expose-Headers"] = "Accept-Ranges, Content-Length, Content-Range, Content-Type";
+                await next();
+            });
 
             _app.Lifetime.ApplicationStarted.Register(() => 
             {
@@ -239,6 +246,7 @@ namespace Grayjay.ClientServer
             _app.MapGet("/details/SourceHLS", async (HttpContext context, int videoIndex = -1, int audioIndex = -1, int subtitleIndex = -1, bool subtitleIsLocal = false, string? modifierId = null) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                Logger.d(nameof(GrayjayCastingServer), $"SourceHLS requested (video={videoIndex}, audio={audioIndex}, subtitle={subtitleIndex}) from {context.Connection.RemoteIpAddress}");
 
                 var activeDevice = StateCasting.Instance.ActiveDevice;
                 if (activeDevice == null)
@@ -248,6 +256,43 @@ namespace Grayjay.ClientServer
                 return Results.Content(content, "application/x-mpegurl");
             });
             
+            AddCorsHandler("/details/AirPlayHlsMaster", [ "GET", "HEAD", "OPTIONS" ]);
+            _app.MapMethods("/details/AirPlayHlsMaster", [ "GET", "HEAD" ], (HttpContext context, string token, int subtitleIndex = -1, bool subtitleIsLocal = false) =>
+            {
+                context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                var activeDevice = StateCasting.Instance.ActiveDevice;
+                if (activeDevice == null)
+                    return Results.BadRequest("No active casting device.");
+                var content = LocalHls.GetMasterPlaylist(context, token, subtitleIndex, subtitleIsLocal);
+                if (content == null)
+                    return Results.NotFound();
+                if (context.Request.Method == "HEAD")
+                {
+                    context.Response.Headers["Content-Length"] = Encoding.UTF8.GetByteCount(content).ToString();
+                    context.Response.Headers["Content-Type"] = "application/vnd.apple.mpegurl";
+                    return Results.StatusCode(200);
+                }
+                return Results.Content(content, "application/vnd.apple.mpegurl");
+            });
+
+            AddCorsHandler("/details/AirPlayHls/{token}/{file}", [ "GET", "HEAD", "OPTIONS" ]);
+            _app.MapMethods("/details/AirPlayHls/{token}/{file}", [ "GET", "HEAD" ], (HttpContext context, string token, string file) =>
+            {
+                context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                var activeDevice = StateCasting.Instance.ActiveDevice;
+                if (activeDevice == null)
+                    return Results.BadRequest("No active casting device.");
+                if (!LocalHls.TryGetFile(token, file, out var path, out var contentType))
+                    return Results.NotFound();
+                if (context.Request.Method == "HEAD")
+                {
+                    context.Response.Headers["Content-Length"] = new FileInfo(path).Length.ToString();
+                    context.Response.Headers["Content-Type"] = contentType;
+                    return Results.StatusCode(200);
+                }
+                return Results.File(path, contentType, enableRangeProcessing: true);
+            });
+
             AddCorsHandler("/proxy/HLS", [ "GET", "HEAD", "OPTIONS" ]);
             _app.MapMethods("/proxy/HLS", [ "HEAD" ], async (HttpContext context, string url, bool proxyMedia, string? modifierId = null) =>
             {
@@ -366,6 +411,7 @@ namespace Grayjay.ClientServer
             _app.MapGet("/details/Subtitle", async (HttpContext context, int subtitleIndex, bool subtitleIsLocal = false, string? modifierId = null, string? localMediaId = null, bool asVtt = false) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                Logger.d(nameof(GrayjayCastingServer), $"Subtitle requested (index={subtitleIndex}, asVtt={asVtt}) from {context.Connection.RemoteIpAddress}");
 
                 var (bytes, contentType) = await DetailsController.GetSubtitleBytesAsync(context.GetState(), subtitleIndex, subtitleIsLocal, modifierId, localMediaId, asVtt);
                 return Results.File(bytes, contentType);
@@ -400,6 +446,7 @@ namespace Grayjay.ClientServer
                 string? modifierId = null) =>
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                Logger.d(nameof(GrayjayCastingServer), $"SubtitleHLS requested (subtitleIndex={subtitleIndex}) from {context.Connection.RemoteIpAddress}");
 
                 var state = context.GetState();
                 var baseUri = $"{context.Request.Scheme}://{context.Request.Host.Value}";
@@ -500,6 +547,7 @@ namespace Grayjay.ClientServer
                 context.Response.Headers["Access-Control-Allow-Origin"] = "*";
                 context.Response.Headers["Access-Control-Allow-Methods"] = string.Join(", ", methods);
                 context.Response.Headers["Access-Control-Allow-Headers"] = "*";
+                context.Response.Headers["Access-Control-Max-Age"] = "86400";
                 context.Response.StatusCode = 204;
                 return Task.CompletedTask;
             });

@@ -5,7 +5,7 @@ import { Duration } from 'luxon';
 import { SourceSelected } from '../../contentDetails/VideoDetailView';
 import { DetailsBackend, ISourceDrm } from '../../../backend/DetailsBackend';
 import { SourceFallbackRecovery } from './sourceFallback';
-import { CastConnectionState, useCasting } from '../../../contexts/Casting';
+import { CastConnectionState, CastProtocolType, useCasting } from '../../../contexts/Casting';
 import { CastingBackend } from '../../../backend/CastingBackend';
 import { Event0 } from "../../../utility/Event";
 import * as dashjs from 'dashjs';
@@ -61,8 +61,10 @@ interface VideoProps {
     onVideoDimensionsChanged: (width: number, height: number) => void;
     children: JSX.Element;
     video?: IPlatformVideoDetails,
+    nextVideoUrl?: string,
     source?: SourceSelected;
     sourceQuality?: number;
+    sourceQualityHeight?: number;
     onPlayerQualityChanged?: (level: number) => void;
     umpVideoKey?: string;
     umpAudioKey?: string;
@@ -119,6 +121,7 @@ export type VideoPlayerViewHandle = {
     toggleFullscreen: () => void;
     seek(time: Duration): Promise<void>;
     getPosition(): Duration | undefined;
+    changeCastQuality: (height?: number) => void;
 };
 
 function absoluteUrl(relativeUrl: string): string {
@@ -317,6 +320,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         resumePosition: Duration;
         duration: Duration;
         title?: string;
+        qualityHeight?: number;
     };
 
     const [pendingCastLoad, setPendingCastLoad] = createSignal<CastLoadRequest | null>(null);
@@ -375,7 +379,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 source,
                 resumePosition,
                 duration: untrack(duration),
-                title: props.video?.name
+                title: props.video?.name,
+                qualityHeight: props.sourceQualityHeight
             });
             return;
         }
@@ -442,7 +447,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     source: s,
                     resumePosition: lastLocalPositionBeforeCast,
                     duration: untrack(duration),
-                    title: props.video?.name
+                    title: props.video?.name,
+                    qualityHeight: props.sourceQualityHeight
                 });
             }
         } else {
@@ -532,6 +538,34 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         props.onEnded?.();
         console.info("casting video ended");
     }));
+
+    let preparedNextKey: string | undefined;
+    createEffect(() => {
+        const nextUrl = props.nextVideoUrl;
+        if (!nextUrl) {
+            preparedNextKey = undefined;
+            return;
+        }
+        if (!isCasting()
+            || casting?.activeDevice.device()?.type !== CastProtocolType.Airplay
+            || casting?.activeDevice.state() !== CastConnectionState.Connected)
+            return;
+        const durationMs = duration().as("milliseconds");
+        const positionMs = position().as("milliseconds");
+        if (!Number.isFinite(durationMs) || durationMs <= 0)
+            return;
+        const remainingMs = durationMs - positionMs;
+        const key = `${props.video?.url ?? ""}|${nextUrl}`;
+        if (remainingMs > 10000 || remainingMs < 0) {
+            if (remainingMs > 15000 && preparedNextKey === key)
+                preparedNextKey = undefined;
+            return;
+        }
+        if (preparedNextKey === key)
+            return;
+        preparedNextKey = key;
+        void CastingBackend.prepareNext(nextUrl).catch(e => console.warn("Failed to prepare next cast video", e));
+    });
 
     // Only a time reported by the device moves the position; the last report may be stale.
     createEffect(on(casting.activeDevice.time, (time) => {
@@ -997,6 +1031,31 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         startSource(sourceUrl, mediaType, shouldResume, startTime, drm, currentVolume, helper);
     };
 
+    const applyHlsSourceQuality = () => {
+        if (!hlsPlayer) return;
+        const qualityIndex = props.sourceQuality;
+        const wantedHeight = props.sourceQualityHeight;
+        if (qualityIndex === undefined || qualityIndex < 0 || !wantedHeight || wantedHeight <= 0) {
+            hlsPlayer.currentLevel = -1;
+            return;
+        }
+        const levels: any[] = hlsPlayer.levels ?? [];
+        if (levels.length === 0) return;
+        let levelIndex = levels.findIndex((l: any) => l?.height === wantedHeight);
+        if (levelIndex < 0) {
+            let bestDistance = Number.MAX_SAFE_INTEGER;
+            levels.forEach((l: any, i: number) => {
+                const h = l?.height ?? 0;
+                if (h > 0 && Math.abs(h - wantedHeight) < bestDistance) {
+                    bestDistance = Math.abs(h - wantedHeight);
+                    levelIndex = i;
+                }
+            });
+        }
+        if (levelIndex >= 0 && levelIndex < levels.length)
+            hlsPlayer.currentLevel = levelIndex;
+    };
+
     const startSource = (sourceUrl: string | undefined, mediaType: string | undefined, shouldResume: boolean | undefined, startTime: Duration | undefined, drm: ISourceDrm | undefined, currentVolume: number, helper: boolean) => {
         setProtectedPlaybackMessage(undefined);
         if (sourceUrl && mediaType && videoElement) {
@@ -1387,6 +1446,9 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     }
                 });*/
 
+                hlsPlayer.on(Hls.Events.MANIFEST_PARSED, function () {
+                    applyHlsSourceQuality();
+                });
                 hlsPlayer.on(Hls.Events.LEVEL_SWITCHING, function (eventName, data) {
                     console.log("Player changed level to: " + data.level);
                     if(props.onPlayerQualityChanged)
@@ -1526,12 +1588,11 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     createEffect(async () => {
         await changeSourceToSetSource(props.source);
     });
-    createEffect(()=>{
+    createEffect(() => {
         const newLevel = props.sourceQuality;
-        console.log("Source Quality changed: " + newLevel);
-        if(hlsPlayer) {
-            hlsPlayer!.currentLevel = newLevel && newLevel >= 0 && newLevel < hlsPlayer!.levels.length ? (hlsPlayer!.levels.length - newLevel) : -1;
-        }
+        const newHeight = props.sourceQualityHeight;
+        console.log("Source Quality changed: " + newLevel + " (" + newHeight + "p)");
+        applyHlsSourceQuality();
     });
     createEffect(() => {
         const key = props.umpVideoKey;
@@ -1610,7 +1671,20 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             toggleMute: toggleVolume,
             seek,
             getPosition: () => videoElement && Number.isFinite(videoElement.currentTime)
-                ? Duration.fromMillis(videoElement.currentTime * 1000) : undefined
+                ? Duration.fromMillis(videoElement.currentTime * 1000) : undefined,
+            changeCastQuality: (height?: number) => {
+                if (!untrack(isCasting)) return;
+                const s = untrack(props.source);
+                if (!s) return;
+                setPendingCastLoad({
+                    tag: uuidv4(),
+                    source: { ...s },
+                    resumePosition: untrack(position),
+                    duration: untrack(duration),
+                    title: untrack(() => props.video?.name),
+                    qualityHeight: height && height > 0 ? height : undefined
+                });
+            }
         });
     });
 
@@ -1650,6 +1724,32 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             }
         }
     };
+
+    createEffect(on(() => casting?.activeDevice.remoteCommand(), async (remote) => {
+        if (!remote || !isCasting()) return;
+        switch (remote.command) {
+            case "PlayPause":
+                await togglePlay();
+                break;
+            case "Play":
+                if (!casting?.activeDevice.isPlaying())
+                    await CastingBackend.mediaResume();
+                break;
+            case "Pause":
+                if (casting?.activeDevice.isPlaying())
+                    await CastingBackend.mediaPause();
+                break;
+            case "Next":
+                props.onNextVideo?.();
+                break;
+            case "Previous":
+                props.onPreviousVideo?.();
+                break;
+            case "Back":
+                casting?.actions.disconnect();
+                break;
+        }
+    }, { defer: true }));
 
     const handleMouseMove = (e: MouseEvent) => {
         showControls();
@@ -1766,10 +1866,12 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         async ([castingNow, state, req, inFlight]) => {
             if (inFlight) return;
             if (!castingNow) return;
-            if (state !== CastConnectionState.Connected) return;
+            // A Disconnected device here means the selected cast target was remembered after an
+            // idle receiver disconnect; MediaLoad reconnects it before loading the new video.
+            if (state !== CastConnectionState.Connected && state !== CastConnectionState.Disconnected) return;
             if (!req) return;
 
-            const key = `${req.tag}|${req.source.url}|${req.source.video}|${req.source.audio}|${req.source.subtitle}|${req.resumePosition.toMillis()}`;
+            const key = `${req.tag}|${req.source.url}|${req.source.video}|${req.source.audio}|${req.source.subtitle}|${req.resumePosition.toMillis()}|${req.qualityHeight ?? -1}`;
             if (key === lastLoadedCastKey) return;
             casting.actions.close();
             const deviceId = casting.activeDevice.device()?.id;
@@ -1791,7 +1893,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                         sourceSelected: source,
                         speed: await getDefaultPlaybackSpeed(),
                         tag: req.tag,
-                        title: req.title
+                        title: req.title,
+                        videoQualityHeight: req.qualityHeight
                     });
                 }
                 if (casting.activeDevice.device()?.id !== deviceId) return;
@@ -1838,6 +1941,36 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     <img src={props.source?.thumbnailUrl} onLoad={(ev) => { setThumbnailDimensions({ width: ev.currentTarget.naturalWidth, height: ev.currentTarget.naturalHeight }); }} referrerPolicy='no-referrer' />
                 </Show>
             </div>
+
+            <Show when={isCasting() && casting?.activeDevice.preparationProgress() !== undefined}>
+                <div class={styles.loader} style={{
+                    "z-index": "5",
+                    "background": "rgba(0,0,0,0.72)",
+                    "color": "#FFF",
+                    "flex-direction": "column",
+                    "gap": "12px",
+                    "padding": "24px",
+                    "text-align": "center"
+                }}>
+                    <CircleLoader />
+                    <div style={{"font-size": "18px", "font-weight": "600"}}>
+                        Preparing video for casting
+                        {(casting?.activeDevice.preparationProgress() ?? -1) >= 0
+                            ? ` — ${Math.round((casting?.activeDevice.preparationProgress() ?? 0) * 100)}%`
+                            : "…"}
+                    </div>
+                    <Show when={(casting?.activeDevice.preparationProgress() ?? -1) >= 0}>
+                        <div style={{"width": "280px", "height": "4px", "background": "rgba(255,255,255,0.25)", "border-radius": "2px", "overflow": "hidden"}}>
+                            <div style={{
+                                "height": "100%",
+                                "width": `${Math.round((casting?.activeDevice.preparationProgress() ?? 0) * 100)}%`,
+                                "background": "#FFF",
+                                "transition": "width 0.2s linear"
+                            }} />
+                        </div>
+                    </Show>
+                </div>
+            </Show>
 
             <div
                 classList={{
