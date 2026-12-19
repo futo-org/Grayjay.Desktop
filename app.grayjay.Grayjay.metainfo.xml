@@ -51,6 +51,9 @@
   </content_rating>
   <releases>
     <!-- TODO: add to this section when future versions are released -->
+    <release version="26" date="2026-12-19">
+      <url type="details">https://github.com/futo-org/Grayjay.Desktop/releases/tag/26</url>
+    </release>
     <release version="25" date="2026-12-03">
       <url type="details">https://github.com/futo-org/Grayjay.Desktop/releases/tag/25</url>
     </release>
