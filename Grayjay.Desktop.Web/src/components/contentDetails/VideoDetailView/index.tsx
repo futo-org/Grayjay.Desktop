@@ -513,7 +513,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
         const nvi = nextVideoIndex();
         const isDrmError = kind === "drm-license" || kind === "drm" || kind === "drm-unsupported";
-        const stopAndAsk = nvi === undefined || isDrmError || kind === "ump-attestation";
+        const stopAndAsk = kind === "dash-decode" || nvi === undefined || isDrmError || kind === "ump-attestation";
         if (stopAndAsk) {
             console.error("Playback error: " + error, { errorCounter, kind });
             exitFullscreen();

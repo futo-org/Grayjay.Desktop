@@ -568,7 +568,7 @@ namespace Grayjay.Desktop
             bool useSandbox = true;
             if (!isServer)
             {
-                var extraArgs = ReconstructArgs(args);
+                var extraArgs = "--disable-features=MediaSourceSeiRecoveryPointKeyframe " + ReconstructArgs(args);
                 Logger.i(nameof(Program), "Extra args: " + extraArgs);
 
                 string rootCacheDirCmd = "--root-cache-path=\"" + rootCachePath + "\" ";

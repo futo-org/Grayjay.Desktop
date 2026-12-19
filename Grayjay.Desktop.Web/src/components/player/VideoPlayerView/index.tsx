@@ -48,7 +48,7 @@ const stringifyDashError = (error: unknown): string => {
     }
 };
 
-export type PlaybackErrorKind = "ump-attestation" | "drm-license" | "drm" | "drm-unsupported" | "generic";
+export type PlaybackErrorKind = "dash-decode" | "ump-attestation" | "drm-license" | "drm" | "drm-unsupported" | "generic";
 
 type DashErrorPayload = {
     code?: number;
@@ -743,7 +743,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             setProtectedPlaybackMessage(undefined);
             setLoaderGameVisible(undefined);
             setIsPlaying(false);
-            if (kind !== "generic") {
+            if (kind !== "generic" && kind !== "dash-decode") {
                 // Stop at a DRM error instead of playing the unencrypted lead under the dialog.
                 stoppedByDrmError = true;
                 pause();
@@ -1242,6 +1242,10 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     console.error("DashJS ERROR", data);
                     const dashError = data.error as DashErrorPayload | undefined;
                     const code = dashError?.code;
+                    if (code === MediaError.MEDIA_ERR_DECODE) {
+                        if (dashPlayer !== trackSelectionPlayer || isCasting()) return;
+                        return handlePlaybackError(`DashJS Error: ${stringifyDashError(data.error)}`, true, "dash-decode");
+                    }
                     const responseCode = dashError?.data?.responseCode;
                     const statusSuffix = responseCode !== undefined ? ` (license server status ${responseCode})` : "";
                     // A 409 means the license URL is from before a reload of this video, so reloading fetches a current one.
