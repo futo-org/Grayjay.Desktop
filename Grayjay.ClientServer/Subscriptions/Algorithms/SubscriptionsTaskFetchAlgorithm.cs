@@ -189,7 +189,19 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                         {
                             foreach (var task in providedTasks)
                             {
-                                taskResults.Add(new SubscriptionTaskResult(task, null, new InvalidOperationException("No data received from exchange")));
+                                Logger.i(nameof(StateSubscriptions), $"Channel {task.Sub.Channel.Name} received no data from exchange, substituting with cache");
+                                lock (cachedChannels)
+                                {
+                                    if (cachedChannels.Contains(task.Url))
+                                        continue;
+                                    cachedChannels.Add(task.Url);
+                                }
+                                task.FromCache = true;
+                                var cachePager = TryGetChannelCachePager(task, task.Url);
+                                if (cachePager != null)
+                                {
+                                    taskResults.Add(new SubscriptionTaskResult(task, cachePager, null));
+                                }
                             }
                         }
                         sw.Stop();
@@ -316,14 +328,14 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             {
                                 finished++;
                                 SetProgress(finished, forkTasks.Count);
-                                if (!cachedChannels.Contains(task.Url))
+                                if (cachedChannels.Contains(task.Url))
                                 {
                                     return new SubscriptionTaskResult(task, null, null);
                                 }
                                 else
                                 {
                                     cachedChannels.Add(task.Url);
-                                    return new SubscriptionTaskResult(task, StateCache.GetChannelCachePager(task.Url), null);
+                                    return new SubscriptionTaskResult(task, TryGetChannelCachePager(task, task.Url), null);
                                 }
                             }
                         }
@@ -389,7 +401,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             else
                             {
                                 Logger.i(nameof(StateSubscriptions), $"Channel {task.Sub.Channel.Name} failed, substituting with cache");
-                                pager = StateCache.GetChannelCachePager(task.Sub.Channel.Url);
+                                pager = TryGetChannelCachePager(task, task.Sub.Channel.Url);
                                 taskEx = ex;
                                 return new SubscriptionTaskResult(task, pager, taskEx);
                             }
@@ -409,7 +421,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             {
                                 finished++;
                                 SetProgress(finished, forkTasks.Count);
-                                if (!cachedChannels.Contains(task.Url))
+                                if (cachedChannels.Contains(task.Url))
                                 {
                                     source.SetResult(new SubscriptionTaskResult(task, null, null));
                                     return;
@@ -417,7 +429,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                                 else
                                 {
                                     cachedChannels.Add(task.Url);
-                                    source.SetResult(new SubscriptionTaskResult(task, StateCache.GetChannelCachePager(task.Url), null));
+                                    source.SetResult(new SubscriptionTaskResult(task, TryGetChannelCachePager(task, task.Url), null));
                                     return;
                                 }
                             }
@@ -486,7 +498,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             else
                             {
                                 Logger.i(nameof(StateSubscriptions), $"Channel {task.Sub.Channel.Name} failed, substituting with cache");
-                                pager = StateCache.GetChannelCachePager(task.Sub.Channel.Url);
+                                pager = TryGetChannelCachePager(task, task.Sub.Channel.Url);
                                 taskEx = ex;
                                 source.SetResult(new SubscriptionTaskResult(task, pager, taskEx));
                                 return;
@@ -500,6 +512,20 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
             }
 
             return forkTasks;
+        }
+
+        //The cache pager reads its first page right away; a bad row must not fail the refresh or leave a pooled task unfinished
+        private static IPager<PlatformContent> TryGetChannelCachePager(SubscriptionTask task, string channelUrl)
+        {
+            try
+            {
+                return StateCache.GetChannelCachePager(channelUrl);
+            }
+            catch (Exception ex)
+            {
+                Logger.e(nameof(StateSubscriptions), $"Subscription cache read [{task.Sub.Channel.Name}] failed", ex);
+                return null;
+            }
         }
 
         public abstract List<SubscriptionTask> GetSubscriptionTasks(Dictionary<Subscription, List<string>> subs);
