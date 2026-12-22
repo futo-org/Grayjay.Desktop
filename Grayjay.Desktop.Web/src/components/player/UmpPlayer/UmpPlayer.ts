@@ -180,7 +180,7 @@ class TrackLoader {
         const buffered = this.sourceBuffer?.buffered;
         if (!buffered) return undefined;
         for (let i = 0; i < buffered.length; i++) {
-            if (time >= buffered.start(i) - 0.1 && time <= buffered.end(i) + 0.1)
+            if (time >= buffered.start(i) && time < buffered.end(i))
                 return buffered.end(i);
         }
         return undefined;
