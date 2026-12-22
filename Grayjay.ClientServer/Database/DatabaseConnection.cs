@@ -59,7 +59,7 @@ namespace Grayjay.ClientServer.Database
             return ExecuteWithRetry(() => handle(conn));
         }
 
-        public void EnsureTable<T>(string table, string primaryKey = "ID", bool autoIncrement = true)
+        public void EnsureTable<T>(string table, string primaryKey = "ID", bool autoIncrement = true, List<string>? indexes = null)
         {
             var properties = typeof(T).GetProperties()
                 .Where(x => x.GetCustomAttribute<IgnoreAttribute>() == null);
@@ -116,6 +116,15 @@ namespace Grayjay.ClientServer.Database
                 }
                 string tableQuery = $"CREATE TABLE {tq}\n({string.Join(",\n", definitions)})";
                 SQL((x) => x.Execute(tableQuery));
+            }
+
+            if (indexes != null)
+            {
+                foreach (var column in indexes)
+                {
+                    var indexName = Quote($"{table}_{column}");
+                    SQL((connection) => connection.Execute($"CREATE INDEX IF NOT EXISTS {indexName} ON {tq} ({Quote(column)})"));
+                }
             }
         }
         private string GetSQLType(Type type)

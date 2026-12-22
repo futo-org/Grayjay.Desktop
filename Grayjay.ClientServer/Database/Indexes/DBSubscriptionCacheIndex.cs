@@ -9,6 +9,12 @@ namespace Grayjay.ClientServer.Database.Indexes
     public class DBSubscriptionCacheIndex: DBIndex<PlatformContent>
     {
         public const string TABLE_NAME = "subscriptionCache";
+        public static readonly List<string> INDEXES = new List<string>()
+        {
+            nameof(Url),
+            nameof(ChannelUrl),
+            nameof(DateTime)
+        };
 
         private static JsonSerializerOptions _serializerOptions = new JsonSerializerOptions();
         static DBSubscriptionCacheIndex()
