@@ -882,6 +882,8 @@ namespace Grayjay.ClientServer.Controllers
                         ;// StateUI.Toast("Failed to get live video:\n" + ex.Message);
                     contentDetailsException = ex;
                 }
+                if (local == null && contentDetails is PlatformVideoDetails loaded)
+                    local = StateDownloads.GetDownloadedVideo(loaded.Url);
                 if (local != null)
                     StateUI.Toast("Offline video loaded");
 

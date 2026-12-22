@@ -147,6 +147,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     const currentVideoUrl$ = createMemo(() => {
         return currentVideo$()?.backendUrl ?? currentVideo$()?.url;
     });
+    const requestedUrls = new WeakMap<IPlatformVideoDetails, string>();
     const [videoLoaded$, videoLoadedResource] = createResourceDefault(() => currentVideoUrl$(), async (url) => {
         if (!url || !url.length) {
             console.info("set video", {url});
@@ -164,6 +165,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     return undefined;
                 }
                 setVideoLocal(result?.local);
+                if (result?.video) requestedUrls.set(result.video, url);
                 console.info("set video", { url, video: result?.video, local: result?.local });
                 return result?.video;
             }, ()=>{
@@ -660,7 +662,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             return;
         }
         
-        const currentUrl = currentVideo$()?.url;
+        const currentUrl = url$();
         if(currentUrl) {
             let delta = 0;
             if(lastProgressUrl == currentUrl) {
@@ -790,7 +792,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return queueLength !== undefined && queueLength > 1 ? true : false;
     });
 
-    const videoLoadedIsValid$ = createMemo(() => videoLoaded$()?.url === currentVideo$()?.url);
+    const videoLoadedIsValid$ = createMemo(() => {
+        const loaded = videoLoaded$();
+        return (loaded ? requestedUrls.get(loaded) : undefined) === currentVideoUrl$();
+    });
     const recommendationsVisible$ = createMemo(() => videoLoadedIsValid$() && recomPager$.state == "ready" && recomPager$()?.data && recomPager$()?.data.length);   
     const hasLiveChat$ = createMemo(() => {
         return videoLoaded$()?.isLive === true || videoLoaded$()?.isVOD === true;
@@ -1618,11 +1623,11 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     const isThumbnailValid$ = createMemo(() => author$()?.thumbnail && author$()?.thumbnail.length);
     const [resumePosition$] = createResourceDefault(createMemo(() => {
         return { 
-            currentVideo: currentVideo$(),
+            url: url$(),
             videoLoadedIsValid: videoLoadedIsValid$() 
         };
     }), async (obj) => {
-        const url = obj.currentVideo?.url;
+        const url = obj.url;
         return obj.videoLoadedIsValid && url ? Duration.fromMillis(await HistoryBackend.getHistoricalPosition(url) * 1000) : undefined;
     });
 
