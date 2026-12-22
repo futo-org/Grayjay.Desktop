@@ -186,7 +186,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     }, { defer: true }));
 
     const [commentsPager$] = createResource<Pager<RefItem<ISerializedComment>>>(() => videoLoaded$(), async (videoLoaded: any) => (!videoLoaded) ? undefined : await DetailsBackend.commentsPager());
-    const [videoChapters$, videoChaptersResource] = createResourceDefault(()=> currentVideo$()?.url, async (url)=>{
+    const [videoChapters$, videoChaptersResource] = createResourceDefault(()=> videoLoaded$()?.url, async (url)=>{
         const result = (!url) ? undefined : (await DetailsBackend.getVideoChapters(url));
         console.log("Video chapters:", result);
         return result;
@@ -1824,7 +1824,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     <div style="height: 100%;" ref={videoContainer}>
                         <VideoPlayerView ref={setVideoPlayerContainerRef}
                             video={videoLoaded$()}
-                            chapters={((!isMinimized()) ? videoChapters$() : undefined) ?? undefined}
+                            chapters={!isMinimized() && videoLoadedIsValid$() && videoChapters$.state === "ready" ? videoChapters$() : undefined}
                             eventMoved={eventMoved}
                             eventRestart={eventRestart}
                             resumePosition={resumePosition$()}

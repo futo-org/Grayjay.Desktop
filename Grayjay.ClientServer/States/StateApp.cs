@@ -298,6 +298,18 @@ namespace Grayjay.ClientServer.States
                 catch (Exception ex) { }
             });
 
+            ThreadPool.Run(() =>
+            {
+                try
+                {
+                    StatePlatform.WarmUpPlayback();
+                }
+                catch (Exception ex)
+                {
+                    Logger.w(nameof(StateApp), "Failed to warm up playback", ex);
+                }
+            });
+
             Logger.i(nameof(StateApp), "Startup: Initializing Download Cycle");
             ThreadPool.Run(() =>
             {

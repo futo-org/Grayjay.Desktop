@@ -54,7 +54,7 @@ namespace Grayjay.ClientServer.Controllers
             public VideoLocal VideoLocal { get; set; }
             public Subscription VideoSubscription { get; set; }
             public DBHistoryIndex VideoHistoryIndex { get; set; }
-            public PlaybackTracker VideoPlaybackTracker { get; set; }
+            public PlaybackTracker? VideoPlaybackTracker { get; set; }
 
             private long _latestVideoRequestId = 0;
             private long _committedVideoRequestId = 0;
@@ -68,6 +68,27 @@ namespace Grayjay.ClientServer.Controllers
                 VideoPlaybackTracker = null;
                 return tracker;
             }
+
+            public void LoadSourceTracker(PlatformVideoDetails video) => Task.Run(() =>
+            {
+                try
+                {
+                    var tracker = StatePlatform.GetPlaybackTracker(video.Url);
+                    lock (_videoLoadsLock)
+                    {
+                        if (!_disposed && _latestVideoRequestId == _committedVideoRequestId && ReferenceEquals(VideoLoaded, video))
+                        {
+                            VideoPlaybackTracker = tracker;
+                            return;
+                        }
+                    }
+                    ConcludePlaybackTracker(tracker, "superseded load");
+                }
+                catch (Exception ex)
+                {
+                    Logger.e(nameof(DetailsController), "Failed to get Playback tracker", ex);
+                }
+            });
 
             /// <summary>
             /// Starts a video load and takes the current tracker, so its token is released before the plugin loads the next video.
@@ -576,9 +597,11 @@ namespace Grayjay.ClientServer.Controllers
             }
             video = video ?? videoLocal;
             PlaybackTracker? tracker = null;
+            bool loadSourceTracker = false;
             try
             {
-                tracker = video?.GetPlaybackTracker() ?? (video != null ? StatePlatform.GetPlaybackTracker(video.Url) : null);
+                tracker = video?.GetPlaybackTracker();
+                loadSourceTracker = tracker == null;
             }
             catch (Exception ex)
             {
@@ -589,6 +612,8 @@ namespace Grayjay.ClientServer.Controllers
                 DetailsState.ConcludePlaybackTracker(tracker, "superseded load");
                 return false;
             }
+            if (loadSourceTracker && video != null)
+                state.LoadSourceTracker(video);
             DetailsState.ConcludePlaybackTracker(previousTracker, "video change");
             state.ClearCachedDash();
             state.ReleaseUmpPlayback();
@@ -1009,6 +1034,19 @@ namespace Grayjay.ClientServer.Controllers
         {
             if (string.IsNullOrEmpty(url))
                 return null;
+            var video = this.State().DetailsState.VideoLoaded;
+            if (video?.Url == url)
+            {
+                try
+                {
+                    if (video.GetContentChapters() is { } chapters)
+                        return chapters;
+                }
+                catch (Exception ex)
+                {
+                    Logger.w(nameof(DetailsController), "Failed to get chapters from video details", ex);
+                }
+            }
             return StatePlatform.GetContentChapters(url);
         }
 
