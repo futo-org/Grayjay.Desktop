@@ -300,27 +300,8 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                 {
                     forkTask = new Task<SubscriptionTaskResult>(() =>
                     {
-                        if(task.FromPeek)
-                        {
-                            try
-                            {
-                                var peekResults = StatePlatform.PeekChannelContents(task.Client, task.Url, task.Type);
-                                var mostRecent = peekResults.FirstOrDefault();
-                                task.Sub.LastPeekVideo = mostRecent?.DateTime ?? DateTime.MinValue;
-                                task.Sub.SaveAsync();
-                                var cacheItems = peekResults.Where(x => x.DateTime != default(DateTime) && x.DateTime > task.Sub.LastVideoUpdate);
-                                foreach(var item in cacheItems)
-                                {
-                                    if (item.Author.Thumbnail == null || item.Author.Thumbnail.Length == 0)
-                                        item.Author.Thumbnail = task.Sub.Channel.Thumbnail;
-                                }
-                                StateCache.CacheContents(cacheItems, false);
-                            }
-                            catch(Exception ex)
-                            {
-                                Logger.e(nameof(SubscriptionsTaskFetchAlgorithm), $"Subscription peek [{task.Sub.Channel.Name}] failed", ex);
-                            }
-                        }
+                        if (task.FromPeek)
+                            PeekChannel(task);
 
                         lock (cachedChannels)
                         {
@@ -415,9 +396,12 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                     TaskCompletionSource<SubscriptionTaskResult> source = new TaskCompletionSource<SubscriptionTaskResult>();
                     Action act = () =>
                     {
+                        if (task.FromPeek)
+                            PeekChannel(task);
+
                         lock (cachedChannels)
                         {
-                            if (task.FromCache)
+                            if (task.FromCache || task.FromPeek)
                             {
                                 finished++;
                                 SetProgress(finished, forkTasks.Count);
@@ -512,6 +496,29 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
             }
 
             return forkTasks;
+        }
+
+        //Peeked items newer than the last fetch go into the cache, which the task then serves like any cached channel
+        private static void PeekChannel(SubscriptionTask task)
+        {
+            try
+            {
+                var peekResults = StatePlatform.PeekChannelContents(task.Client, task.Url, task.Type);
+                var mostRecent = peekResults.FirstOrDefault();
+                task.Sub.LastPeekVideo = mostRecent?.DateTime ?? DateTime.MinValue;
+                task.Sub.SaveAsync();
+                var cacheItems = peekResults.Where(x => x.DateTime != default(DateTime) && x.DateTime > task.Sub.LastVideoUpdate);
+                foreach(var item in cacheItems)
+                {
+                    if (item.Author.Thumbnail == null || item.Author.Thumbnail.Length == 0)
+                        item.Author.Thumbnail = task.Sub.Channel.Thumbnail;
+                }
+                StateCache.CacheContents(cacheItems, false);
+            }
+            catch(Exception ex)
+            {
+                Logger.e(nameof(SubscriptionsTaskFetchAlgorithm), $"Subscription peek [{task.Sub.Channel.Name}] failed", ex);
+            }
         }
 
         //The cache pager reads its first page right away; a bad row must not fail the refresh or leave a pooled task unfinished
