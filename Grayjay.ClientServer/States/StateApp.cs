@@ -161,7 +161,7 @@ namespace Grayjay.ClientServer.States
             Connection = new DatabaseConnection();
 
             Logger.i(nameof(StateApp), $"Startup: Ensuring Table DBSubscriptionCache");
-            Connection.EnsureTable<DBSubscriptionCacheIndex>(DBSubscriptionCacheIndex.TABLE_NAME);
+            Connection.EnsureTable<DBSubscriptionCacheIndex>(DBSubscriptionCacheIndex.TABLE_NAME, indexes: DBSubscriptionCacheIndex.INDEXES);
             Logger.i(nameof(StateApp), $"Startup: Ensuring Table DBHistory");
             Connection.EnsureTable<DBHistoryIndex>(DBHistoryIndex.TABLE_NAME);
 
