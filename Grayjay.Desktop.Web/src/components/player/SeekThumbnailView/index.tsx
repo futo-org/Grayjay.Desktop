@@ -4,11 +4,12 @@ import { SeekThumbnailLoader, SeekThumbnailPreview } from "./SeekThumbnailLoader
 import styles from "./index.module.css";
 
 const SeekThumbnailView: Component<{
-    url: string;
+    url?: string;
+    formatTime: (positionMs: number) => string;
     positionMs?: number;
     left: number;
 }> = (props) => {
-    const loader = new SeekThumbnailLoader(position => DetailsBackend.getSeekThumbnail(props.url, position));
+    const loader = new SeekThumbnailLoader(position => DetailsBackend.getSeekThumbnail(props.url!, position));
     const [preview, setPreview] = createSignal<SeekThumbnailPreview>();
     const [loadedUrl, setLoadedUrl] = createSignal<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,7 +27,7 @@ const SeekThumbnailView: Component<{
             timer = undefined;
             return;
         }
-        if (timer !== undefined) return;
+        if (timer !== undefined || !props.url) return;
         timer = setTimeout(async () => {
             timer = undefined;
             const position = props.positionMs;
@@ -41,7 +42,7 @@ const SeekThumbnailView: Component<{
         clearTimeout(timer);
     });
 
-    return <Show when={preview()}>{thumbnail =>
+    return <><Show when={preview()}>{thumbnail =>
         <div class={styles.preview} style={{
             left: `${props.left}px`,
             visibility: loadedUrl() === thumbnail().url ? "visible" : "hidden",
@@ -58,7 +59,10 @@ const SeekThumbnailView: Component<{
                     "max-width": "none"
                 } : { width: "100%", height: "100%", "object-fit": "contain" }} />
         </div>
-    }</Show>;
+    }</Show>
+    <Show when={props.positionMs !== undefined}>
+        <div class={styles.time} style={{ left: `${props.left}px` }}>{props.formatTime(props.positionMs!)}</div>
+    </Show></>;
 };
 
 export default SeekThumbnailView;

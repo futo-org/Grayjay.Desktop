@@ -42,6 +42,7 @@ namespace Grayjay.ClientServer.Sabr
                 Session.Continue(continueState);
             else if (restoreState != null)
                 Session.Restore(restoreState);
+            Session.RetryNetworkErrors = true;
             Session.SetListener(this);
         }
 
@@ -98,7 +99,7 @@ namespace Grayjay.ClientServer.Sabr
             var deadline = DateTime.UtcNow + timeout;
             while (!(_bootstrapped && Session.LiveMetadata != null))
             {
-                if (Session.FatalError != null) return false;
+                if (Session.FatalError != null || Session.IsWaitingForNetwork) return false;
                 var remaining = deadline - DateTime.UtcNow;
                 if (remaining <= TimeSpan.Zero) return false;
                 await _liveSignal.WaitAsync(remaining < TimeSpan.FromMilliseconds(500) ? remaining : TimeSpan.FromMilliseconds(500), cancellationToken);
@@ -118,8 +119,8 @@ namespace Grayjay.ClientServer.Sabr
         {
             var lm = Session.LiveMetadata;
             if (lm == null || lm.MinSeekableTimescale <= 0 || lm.MaxSeekableTimescale <= 0) return null;
-            var start = lm.MinSeekableTimeTicks * 1_000_000L / lm.MinSeekableTimescale - Session.MediaBaseUs;
-            var end = lm.MaxSeekableTimeTicks * 1_000_000L / lm.MaxSeekableTimescale - Session.MediaBaseUs;
+            var start = SabrSession.TicksToUs(lm.MinSeekableTimeTicks, lm.MinSeekableTimescale) - Session.MediaBaseUs;
+            var end = SabrSession.TicksToUs(lm.MaxSeekableTimeTicks, lm.MaxSeekableTimescale) - Session.MediaBaseUs;
             return (Math.Max(0, start), Math.Max(0, end));
         }
 

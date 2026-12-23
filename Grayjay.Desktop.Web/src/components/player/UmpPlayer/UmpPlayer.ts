@@ -40,6 +40,8 @@ export type UmpErrorKind = "attestation" | "reload" | "blocked" | "substituted" 
 
 export interface UmpPlayerCallbacks {
     onError?: (message: string, fatal: boolean, kind: UmpErrorKind) => void;
+    onConnectionLost?: () => void;
+    onConnectionRestored?: () => void;
     onInitialVideoFormat?: (format: UmpFormatInfo) => void;
     onFormatsChanged?: (video: UmpFormatInfo[], audio: UmpFormatInfo[]) => void;
     onActiveFormatChanged?: (role: "video" | "audio", format: UmpFormatInfo) => void;
@@ -53,16 +55,20 @@ const VOD_TARGET_AHEAD_S = 30;
 const LIVE_TARGET_AHEAD_S = 12;
 const KEEP_BEHIND_S = 30;
 const IDLE_POLL_MS = 250;
+const CONNECTION_POLL_MS = 1000;
 const MAX_TRANSIENT_ERRORS = 5;
 const LIVE_INFO_POLL_MS = 5000;
 const GAP_CHECK_MS = 250;
 const MAX_GAP_JUMP_S = 0.5;
+const MAX_UNDERFLOW_S = 15;
 
 class UmpFatalError extends Error {
     constructor(message: string, public kind: UmpErrorKind) {
         super(message);
     }
 }
+
+class UmpConnectionError extends Error { }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
@@ -213,7 +219,7 @@ class TrackLoader {
                     if (!contiguous)
                         this.nextSeq = undefined;
                     this.loadS = bufferedEnd;
-                } else if (this.loadS + 0.5 < current) {
+                } else if (this.loadS + 0.5 < current && !(this.hasAppended && current - this.loadS < MAX_UNDERFLOW_S)) {
                     this.nextSeq = undefined;
                     this.loadS = current;
                 }
@@ -227,6 +233,11 @@ class TrackLoader {
                 if (e instanceof UmpFatalError) {
                     this.player.fail(e.message, e.kind);
                     return;
+                }
+                if (e instanceof UmpConnectionError) {
+                    this.player.callbacks.onConnectionLost?.();
+                    await sleep(CONNECTION_POLL_MS, signal);
+                    continue;
                 }
                 this.transientErrors++;
                 console.warn(`UMP ${this.role} loader error (${this.transientErrors}/${MAX_TRANSIENT_ERRORS})`, e);
@@ -283,6 +294,7 @@ class TrackLoader {
         await player.append(this.sourceBuffer!, data, signal);
         if (signal.aborted) return;
 
+        player.callbacks.onConnectionRestored?.();
         this.nextSeq = seq + 1;
         const startS = startUs / 1_000_000;
         const endS = (startUs + durationUs) / 1_000_000;
@@ -349,6 +361,22 @@ export class UmpPlayer {
     private readonly onTimeUpdateHandler = () => this.loaders.forEach(x => x.poke());
     private readonly onWaitingHandler = () => this.jumpGap();
 
+    private liveEdgeMs?: number;
+    private liveEdgeOffsetS?: number;
+
+    get liveEdgeS() {
+        return this.liveEdgeOffsetS !== undefined ? this.liveEdgeOffsetS + performance.now() / 1000 : undefined;
+    }
+
+    private updateLiveEdge(info: UmpInfo) {
+        const edgeMs = info.liveEdgeStartMs ?? undefined;
+        if (edgeMs === undefined || edgeMs === this.liveEdgeMs) return;
+        this.liveEdgeMs = edgeMs;
+        const offsetS = (edgeMs - performance.now()) / 1000;
+        const previousS = this.liveEdgeOffsetS;
+        this.liveEdgeOffsetS = previousS === undefined || Math.abs(offsetS - previousS) > 10 ? offsetS : previousS + (offsetS - previousS) * 0.2;
+    }
+
     private jumpGap() {
         if (this.destroyed || this.video.seeking || this.video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)
             return;
@@ -383,6 +411,8 @@ export class UmpPlayer {
             }
             if (resp.status === 404)
                 throw new UmpFatalError("UMP playback session not found", "reload");
+            if (resp.status === 503)
+                throw new UmpConnectionError("UMP stream is waiting for the connection");
             return resp;
         });
     }
@@ -391,6 +421,19 @@ export class UmpPlayer {
         const resp = await this.fetch(`/Ump/Info?id=${this.id}&waitLive=${waitLive}`);
         if (!resp.ok) throw new Error(`UMP info failed with HTTP ${resp.status}`);
         return await resp.json() as UmpInfo;
+    }
+
+    private async getLiveInfo(): Promise<UmpInfo> {
+        while (true) {
+            try {
+                return await this.getInfo(true);
+            } catch (e: any) {
+                if (this.destroyed || !(e instanceof UmpConnectionError))
+                    throw e;
+                this.callbacks.onConnectionLost?.();
+                await sleep(CONNECTION_POLL_MS);
+            }
+        }
     }
 
     getVideoFormats() {
@@ -494,9 +537,10 @@ export class UmpPlayer {
 
             let positionS = startS;
             if (this.isLive) {
-                const liveInfo = await this.getInfo(true);
+                const liveInfo = await this.getLiveInfo();
                 if (this.destroyed) return;
                 this.info = liveInfo;
+                this.updateLiveEdge(liveInfo);
                 positionS = (liveInfo.liveEdgeStartMs ?? 0) / 1000;
             }
 
@@ -588,6 +632,7 @@ export class UmpPlayer {
             const info = await this.getInfo(false);
             this.info = { ...this.info!, ...info };
             this.updateLiveWindow(info);
+            this.updateLiveEdge(info);
         } catch (e: any) {
             if (e instanceof UmpFatalError)
                 this.fail(e.message, e.kind);

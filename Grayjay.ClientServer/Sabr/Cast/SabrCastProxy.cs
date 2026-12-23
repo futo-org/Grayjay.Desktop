@@ -786,7 +786,7 @@ namespace Grayjay.ClientServer.Sabr.Cast
 
             var lm = _session.LiveMetadata;
             if (lm == null || lm.MinSeekableTimescale <= 0) return false;
-            var windowStartUs = lm.MinSeekableTimeTicks * 1_000_000L / lm.MinSeekableTimescale;
+            var windowStartUs = SabrSession.TicksToUs(lm.MinSeekableTimeTicks, lm.MinSeekableTimescale);
             return playhead < windowStartUs;
         }
 

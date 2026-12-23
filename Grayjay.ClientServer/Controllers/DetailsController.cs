@@ -3262,7 +3262,10 @@ namespace Grayjay.ClientServer.Controllers
         }
 
         [HttpGet]
-        public bool WatchProgress(string url, long position)
+        public bool HasLiveEnded(string url) => StatePlatform.GetContentDetails(url) is PlatformVideoDetails { IsLive: false };
+
+        [HttpGet]
+        public bool WatchProgress(string url, long position, bool startsAtBeginning = false)
         {
             var state = this.State().DetailsState;
             if (url == null)
@@ -3290,15 +3293,15 @@ namespace Grayjay.ClientServer.Controllers
                 }
                 if (DateTime.Now.Subtract(state._lastWatchPositionChange) > TimeSpan.FromSeconds(1))
                 {
-                    long delta = position - state._lastWatchPosition;
-                    if (delta < 0)
-                        return false;
+                    long delta = Math.Max(0, position - state._lastWatchPosition);
                     state._lastWatchPosition = position;
                     state._lastWatchPositionChange = DateTime.Now;
 
                     Logger.v(nameof(DetailsController), $"Progress {url} - {position} - {delta} (PlaybackTracker: " + (state.VideoPlaybackTracker != null).ToString() + ")");
 
-                    StateHistory.UpdateHistory(video, history, position / 1000, delta);
+                    var umpPlayback = state.UmpPlaybackId != null ? UmpPlaybackRegistry.Get(state.UmpPlaybackId) : null;
+                    startsAtBeginning |= umpPlayback?.LiveSeekableWindowUs() != null && umpPlayback.MediaBaseUs == 0;
+                    StateHistory.UpdateHistory(video, history, video.IsLive && !startsAtBeginning ? 0 : position / 1000, delta);
                     if (state.VideoSubscription != null)// && GrayjaySettings.Instance.Subscriptions.AllowPlaytimeTracking)
                         state.VideoSubscription.UpdateWatchTime((int)(delta / 1000));
                     return true;

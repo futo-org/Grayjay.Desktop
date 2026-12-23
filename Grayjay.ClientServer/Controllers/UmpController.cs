@@ -122,6 +122,8 @@ namespace Grayjay.ClientServer.Controllers
                 await playback.AwaitLiveReadyAsync(LIVE_READY_TIMEOUT, cancellationToken);
             var fatal = CheckFatal(playback);
             if (fatal != null) return fatal;
+            if (waitLive && playback.IsLive && playback.Session.LiveMetadata == null && playback.Session.IsWaitingForNetwork)
+                return StatusCode(503);
 
             var window = playback.IsLive ? playback.LiveSeekableWindowUs() : null;
             return Ok(new InfoResult()
@@ -200,6 +202,8 @@ namespace Grayjay.ClientServer.Controllers
             SetFormatHeaders(format);
             if (init == null)
             {
+                if (playback.Session.IsWaitingForNetwork)
+                    return StatusCode(503);
                 if (playback.IsLive)
                     return NoContent();
                 return StatusCode(504);
@@ -222,7 +226,7 @@ namespace Grayjay.ClientServer.Controllers
                 return NotFound();
 
             var baseUs = playback.MediaBaseUs;
-            var loadUs = loadMs * 1000 + baseUs;
+            var loadUs = session.ClampToMediaEnd(loadMs * 1000 + baseUs);
             session.SetPlaybackPosition(playheadMs * 1000 + baseUs);
             session.SetDemand(roleId, acceptable, loadUs, playback);
 
@@ -276,6 +280,7 @@ namespace Grayjay.ClientServer.Controllers
                     found = Locate();
                     if (found != null || session.FatalError != null) break;
                     if (session.IsComplete(session.ActiveFormat(roleId) ?? active)) break;
+                    if (session.IsWaitingForNetwork) break;
                     try
                     {
                         await changed.WaitAsync(TimeSpan.FromMilliseconds(250), cancellationToken);
@@ -296,7 +301,7 @@ namespace Grayjay.ClientServer.Controllers
                     Response.Headers["X-End"] = "1";
                     return NoContent();
                 }
-                return StatusCode(504);
+                return StatusCode(session.IsWaitingForNetwork ? 503 : 504);
             }
 
             var (format, segment) = found.Value;
@@ -306,7 +311,7 @@ namespace Grayjay.ClientServer.Controllers
                 fatal = CheckFatal(playback);
                 if (fatal != null) return fatal;
                 if (!complete)
-                    return StatusCode(504);
+                    return StatusCode(session.IsWaitingForNetwork ? 503 : 504);
             }
 
             SetFormatHeaders(format);
@@ -326,7 +331,7 @@ namespace Grayjay.ClientServer.Controllers
             var playback = GetPlayback(id);
             var fatal = CheckFatal(playback);
             if (fatal != null) return fatal;
-            playback.Session.SeekTo(ms * 1000 + playback.MediaBaseUs);
+            playback.Session.SeekTo(playback.Session.ClampToMediaEnd(ms * 1000 + playback.MediaBaseUs));
             return Ok();
         }
 

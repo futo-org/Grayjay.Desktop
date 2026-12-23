@@ -73,6 +73,8 @@ namespace Grayjay.ClientServer.Sabr
         private const long ERROR_BACKOFF_MAX_MS = 30_000L;
         private const int ERROR_BACKOFF_MAX_SHIFT = 5;
         private const int MAX_CONSECUTIVE_ERRORS = 4;
+        private const long NETWORK_RETRY_MAX_MS = 5_000L;
+        private const int PART_TIMEOUT_MS = 20_000;
         private const long DEFAULT_KEEP_BEHIND_US = 30_000_000L;
         private const int AD_CUEPOINT_MAGIC = 11;
         private const long RESTART_TOLERANCE_US = 1_000_000L;
@@ -92,7 +94,7 @@ namespace Grayjay.ClientServer.Sabr
 
         private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        private static long TicksToUs(long ticks, int timescale) =>
+        internal static long TicksToUs(long ticks, int timescale) =>
             ticks / timescale * MICROS_PER_SECOND + (ticks % timescale) * MICROS_PER_SECOND / timescale;
 
         private static long UsToTicks(long us, int timescale) =>
@@ -145,6 +147,7 @@ namespace Grayjay.ClientServer.Sabr
         private ByteString? _playbackCookie;
         private long _backoffUntilMs = 0;
         private long _serverBackoffUntilMs = 0;
+        private volatile bool _serverBackoffWhileBuffered = false;
         private long _errorBackoffUntilMs = 0;
         private volatile int _consecutiveErrors = 0;
         private volatile bool _backoffNotified = false;
@@ -191,6 +194,12 @@ namespace Grayjay.ClientServer.Sabr
 
         private volatile Exception? _fatalError;
         public Exception? FatalError => _fatalError;
+
+        public bool RetryNetworkErrors { get; set; }
+        private volatile bool _waitingForNetwork = false;
+        public bool IsWaitingForNetwork => _waitingForNetwork;
+
+        private static bool IsNetworkError(Exception ex) => ex is HttpRequestException or OperationCanceledException or (IOException and not SabrException);
 
         private volatile LiveMetadata? _liveMetadata;
         public LiveMetadata? LiveMetadata => _liveMetadata;
@@ -461,6 +470,7 @@ namespace Grayjay.ClientServer.Sabr
                 var a = _audioDemand;
                 if (a != null) _audioDemand = new Demand(a.Format, fromUs, a.Owner, a.Alternates);
 
+                if (_serverBackoffWhileBuffered) Interlocked.Exchange(ref _serverBackoffUntilMs, 0);
                 Interlocked.Exchange(ref _backoffUntilMs, Math.Max(Interlocked.Read(ref _serverBackoffUntilMs), Interlocked.Read(ref _errorBackoffUntilMs)));
                 _aborting = true;
                 try { _requestCts?.Cancel(); } catch { }
@@ -532,6 +542,7 @@ namespace Grayjay.ClientServer.Sabr
                     EvictConsumedSegments();
                     await PerformRequestAsync();
                     _consecutiveErrors = 0;
+                    _waitingForNetwork = false;
                     _aborting = false;
                 }
                 catch (Exception ex)
@@ -568,14 +579,17 @@ namespace Grayjay.ClientServer.Sabr
                         Fail(ex);
                         return;
                     }
+                    var isNetworkError = RetryNetworkErrors && IsNetworkError(ex);
+                    if (isNetworkError != _waitingForNetwork) _consecutiveErrors = 0;
+                    _waitingForNetwork = isNetworkError;
                     _consecutiveErrors++;
-                    if (_consecutiveErrors >= MAX_CONSECUTIVE_ERRORS)
+                    if (_consecutiveErrors >= MAX_CONSECUTIVE_ERRORS && !isNetworkError)
                     {
                         Fail(ex);
                         return;
                     }
                     _listener?.OnSessionError(ex);
-                    var delay = Math.Min(ERROR_BACKOFF_BASE_MS << Math.Min(_consecutiveErrors - 1, ERROR_BACKOFF_MAX_SHIFT), ERROR_BACKOFF_MAX_MS);
+                    var delay = Math.Min(ERROR_BACKOFF_BASE_MS << Math.Min(_consecutiveErrors - 1, ERROR_BACKOFF_MAX_SHIFT), isNetworkError ? NETWORK_RETRY_MAX_MS : ERROR_BACKOFF_MAX_MS);
                     Interlocked.Exchange(ref _errorBackoffUntilMs, NowMs() + delay);
                     Interlocked.Exchange(ref _backoffUntilMs, Math.Max(Interlocked.Read(ref _serverBackoffUntilMs), Interlocked.Read(ref _errorBackoffUntilMs)));
                 }
@@ -723,12 +737,24 @@ namespace Grayjay.ClientServer.Sabr
             if (endSegment <= 0) return false;
 
             var fromUs = DemandFromUs(format);
+            if (init!.EndTimeMs > 0 && fromUs >= init.EndTimeMs * 1000L) return true;
             if (BufferFor(format).LastCompletedSequence(fromUs) >= endSegment)
             {
                 _formatComplete[format.Key] = true;
                 return true;
             }
             return false;
+        }
+
+        public long ClampToMediaEnd(long us)
+        {
+            if (IsLive) return us;
+            foreach (var format in new[] { _videoDemand?.Format, _audioDemand?.Format })
+            {
+                var endMs = format != null ? FormatInitializationFor(format)?.EndTimeMs ?? 0 : 0;
+                if (endMs > 0) us = Math.Min(us, (endMs - 1) * 1000L);
+            }
+            return us;
         }
 
         public int EndSegmentNumber(UMPFormat format) =>
@@ -1060,8 +1086,8 @@ namespace Grayjay.ClientServer.Sabr
                 var minScale = metadata.MinSeekableTimescale;
                 var maxScale = metadata.MaxSeekableTimescale;
                 if (minScale <= 0 || maxScale <= 0) return;
-                var windowStartUs = metadata.MinSeekableTimeTicks * 1_000_000L / minScale;
-                var windowEndUs = metadata.MaxSeekableTimeTicks * 1_000_000L / maxScale;
+                var windowStartUs = TicksToUs(metadata.MinSeekableTimeTicks, minScale);
+                var windowEndUs = TicksToUs(metadata.MaxSeekableTimeTicks, maxScale);
                 if (seekToUs < windowStartUs || seekToUs > windowEndUs + SABR_SEEK_SLACK_US)
                 {
                     LiveLog($"Ignoring SabrSeek to {seekToUs / 1000}ms: outside the seekable window {windowStartUs / 1000}..{windowEndUs / 1000}ms");
@@ -1074,11 +1100,6 @@ namespace Grayjay.ClientServer.Sabr
 
             lock (_pumpLock)
             {
-                if (!_adCuepoints.IsEmpty)
-                {
-                    SabrLog($"Dropping {_adCuepoints.Count} cuepoint(s) across a server seek");
-                    _adCuepoints.Clear();
-                }
                 _seekPendingUs = seekToUs;
                 SetPlaybackPosition(seekToUs);
                 var v = _videoDemand;
@@ -1106,10 +1127,9 @@ namespace Grayjay.ClientServer.Sabr
                     continue;
                 }
 
-                long endMs = 0;
+                long expiryMs = 0;
                 if (info.TimeRange != null && info.TimeRange.Timescale > 0)
-                    endMs = (info.TimeRange.StartTicks + info.TimeRange.DurationTicks) * 1000 / info.TimeRange.Timescale;
-                var expiryMs = Math.Max(endMs, (long)(cuepoint.OffsetSec + cuepoint.DurationSec) * 1000);
+                    expiryMs = TicksToUs(info.TimeRange.StartTicks, info.TimeRange.Timescale) / 1000 + (long)((cuepoint.DurationSec - cuepoint.OffsetSec) * 1000);
 
                 if (_adCuepoints.TryAdd(id, expiryMs))
                     SabrLog($"Cuepoint {id} ({cuepoint.Type}, {cuepoint.Event}, {cuepoint.DurationSec}s)");
@@ -1156,6 +1176,7 @@ namespace Grayjay.ClientServer.Sabr
             {
                 while (!Released)
                 {
+                    _requestCts?.CancelAfter(PART_TIMEOUT_MS);
                     var part = await reader.NextAsync(cancellationToken);
                     if (part == null) break;
                     partCounts[part.Type] = (partCounts.TryGetValue(part.Type, out var c) ? c : 0) + 1;
@@ -1247,7 +1268,7 @@ namespace Grayjay.ClientServer.Sabr
 
                                     if (!_mediaBaseSet && metadata.MinSeekableTimescale > 0)
                                     {
-                                        Interlocked.Exchange(ref _mediaBaseUs, metadata.MinSeekableTimeTicks * 1_000_000L / metadata.MinSeekableTimescale);
+                                        Interlocked.Exchange(ref _mediaBaseUs, TicksToUs(metadata.MinSeekableTimeTicks, metadata.MinSeekableTimescale));
                                         _mediaBaseSet = true;
                                         LiveLog($"mediaBaseUs={MediaBaseUs / 1000}ms (head {metadata.HeadSequenceTimeMs}ms)");
                                     }
@@ -1300,7 +1321,7 @@ namespace Grayjay.ClientServer.Sabr
                             {
                                 var seek = SabrSeek.Parser.ParseFrom(part.Data);
                                 var scale = seek.SeekMediaTimescale;
-                                seekToUs = scale > 0 ? seek.SeekMediaTime * 1_000_000L / scale : null;
+                                seekToUs = scale > 0 ? TicksToUs(seek.SeekMediaTime, scale) : null;
                                 LiveLog($"SabrSeek to {seek.SeekMediaTime}/{scale} ({(seekToUs ?? 0) / 1000}ms) source={SeekSourceName(seek.SeekSource)}");
                                 break;
                             }
@@ -1496,6 +1517,7 @@ namespace Grayjay.ClientServer.Sabr
                 SabrLog($"SERVER BACKOFF {policy.BackoffTimeMs}ms at rn={Volatile.Read(ref _requestNumber)} " +
                     $"sentContexts=[{string.Join(",", _activeSabrContexts.Keys.OrderBy(x => x))}] heldContexts=[{string.Join(",", _sabrContexts.Keys.OrderBy(x => x))}] " +
                     $"cookie={_playbackCookie?.Length ?? 0}b poTokenBytes={ResolvePoToken()?.Length ?? 0}");
+                _serverBackoffWhileBuffered = !Starved();
                 Interlocked.Exchange(ref _serverBackoffUntilMs, NowMs() + policy.BackoffTimeMs);
                 Interlocked.Exchange(ref _backoffUntilMs, Math.Max(Interlocked.Read(ref _backoffUntilMs), Interlocked.Read(ref _serverBackoffUntilMs)));
             }
@@ -1636,8 +1658,8 @@ namespace Grayjay.ClientServer.Sabr
             var maxScale = lm.MaxSeekableTimescale;
             if (minScale <= 0 || maxScale <= 0) return;
 
-            var windowStartUs = lm.MinSeekableTimeTicks * 1_000_000L / minScale;
-            var windowEndUs = lm.MaxSeekableTimeTicks * 1_000_000L / maxScale;
+            var windowStartUs = TicksToUs(lm.MinSeekableTimeTicks, minScale);
+            var windowEndUs = TicksToUs(lm.MaxSeekableTimeTicks, maxScale);
             var position = PlaybackPositionUs;
 
             if (position < windowStartUs)

@@ -322,6 +322,7 @@ const HistoryPage: Component = () => {
                         "height": "3px",
                         "width": historyVideo() ? `${(getVideoProgressPercentage(historyVideo()?.position, historyVideo()?.video?.duration))}%` : undefined
                       }} />
+                      <Show when={historyVideo()?.video?.isLive}><div class={styles.liveBadge}>LIVE</div></Show>
                     </div>
                     <div style="display: flex; flex-direction: column; height: 100%; margin-left: 20px; width: 100%;">
                       <div class={styles.videoTitle} onClick={() => openVideo()}>{historyVideo()?.video.name}</div>

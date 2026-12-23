@@ -323,7 +323,8 @@ export function debounce<T extends (...args: any[]) => any>(func: T, wait: numbe
 }
 
 export function getVideoProgressPercentage(position: number, duration: number){
-  
+  if(!(duration > 0))
+    return 0;
   if(position > 10000)
     return Math.round((position / duration) / 10);
   else
@@ -606,6 +607,17 @@ export async function getDefaultPlaybackSpeed() {
         case 7: return 2.0;
         case 8: return 2.25;
         default: return 1.0;
+    }
+}
+
+export async function getConnectivityLossRestartLimitMs() {
+    const value = (await SettingsBackend.settings())?.object?.playback?.connectivityLossRestart;
+    switch (value) {
+        case 0: return 0;
+        case 1: return 10_000;
+        case 2: return 30_000;
+        case 4: return Infinity;
+        default: return 5 * 60_000;
     }
 }
 

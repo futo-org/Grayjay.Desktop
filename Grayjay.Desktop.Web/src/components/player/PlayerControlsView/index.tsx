@@ -23,6 +23,9 @@ export interface PlayerControlsProps {
     positionBuffered: Duration;
     isPlaying: boolean;
     isLive?: boolean;
+    liveOffset?: LiveOffset;
+    isWaitingForConnection?: boolean;
+    onGoLive?: () => void;
     video?: IPlatformVideoDetails,
     onSkip: ()=>void;
     onSetScrubbing?: (scrubbing: boolean) => void;
@@ -57,6 +60,11 @@ export interface PlayerControlsProps {
     rightButtonContainerStyle?: JSX.CSSProperties;
 };
 
+export interface LiveOffset {
+    behindMs: number;
+    minBehindMs: number;
+}
+
 const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
     const casting = useCasting();
 
@@ -73,12 +81,20 @@ const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
     const updateSeekHover = (e: MouseEvent) => {
         const d = progressBarDimensions();
         const duration = props.duration.as("milliseconds");
-        if (props.isLive || !Number.isFinite(duration) || duration <= 0 || d.width <= 0) return;
+        if ((props.isLive && !props.liveOffset) || !Number.isFinite(duration) || duration <= 0 || d.width <= 0) return;
         const offset = Math.min(d.width, Math.max(0, e.clientX - d.left));
         setSeekHover({
             positionMs: Math.min(duration - 1, offset / d.width * duration),
             left: d.offsetLeft + Math.max(Math.min(80, d.width / 2), Math.min(d.width - 80, offset))
         });
+    };
+
+    const isBehindLive = () => props.liveOffset !== undefined && props.liveOffset.behindMs >= props.liveOffset.minBehindMs;
+    const formatTime = (positionMs: number) => {
+        const live = props.liveOffset;
+        if (!live) return formatDuration(Duration.fromMillis(positionMs));
+        const behindMs = live.behindMs + props.position.as("milliseconds") - positionMs;
+        return behindMs >= live.minBehindMs ? `-${formatDuration(Duration.fromMillis(behindMs))}` : "LIVE";
     };
 
     const [progressBarDimensions, setProgressBarDimensions] = createSignal({left: 0, width: 0, offsetLeft: 0});
@@ -573,7 +589,7 @@ const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
             </div>
             <div class={styles.progressBarHandle} style={{ left: `${progressHandleLeft()}px` }} />
             <Show when={props.video} keyed>{video =>
-                <SeekThumbnailView url={video.url} positionMs={seekHover()?.positionMs} left={seekHover()?.left ?? 0} />
+                <SeekThumbnailView url={props.isLive ? undefined : video.url} formatTime={formatTime} positionMs={seekHover()?.positionMs} left={seekHover()?.left ?? 0} />
             }</Show>
             <div class={styles.progressBarInteractiveArea} onMouseDown={startScrubbing} onMouseOut={onMouseOut} onMouseUp={stopScrubbing} onMouseMove={onMouseMove} />
 
@@ -591,9 +607,14 @@ const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
                 </Show>
 
                 <div class={styles.positionContainer}>
-                    <div class={styles.position}>{formatDuration(props.position)}</div>
+                    <Show when={!props.liveOffset || isBehindLive()}>
+                        <div class={styles.position}>{formatTime(props.position.as("milliseconds"))}</div>
+                    </Show>
                     <Show when={props.video?.isLive && dateFromAny(props.video?.dateTime, DateTime.min())! <= DateTime.now()}>
-                        <div class={styles.liveBadge}>LIVE</div>
+                        <div class={styles.liveBadge} style={props.liveOffset && {
+                            "cursor": "pointer",
+                            "background-color": isBehindLive() || props.isWaitingForConnection ? "#666" : undefined
+                        }} onClick={() => props.onGoLive?.()} onDblClick={(e) => e.stopPropagation()}>LIVE</div>
                     </Show>
                     <Show when={props.video?.isLive && dateFromAny(props.video?.dateTime, DateTime.min())! > DateTime.now()}>
                         <div class={styles.plannedBadge}>PLANNED</div>

@@ -72,20 +72,24 @@ namespace Grayjay.ClientServer.States
             var positionBefore = index.Position;
             if (updateExisting)
             {
-                bool shouldUpdate = false;
+                bool shouldUpdate = video.IsLive;
+                bool wasLive = historyVideo.Video.IsLive;
                 if (positionBefore < 30)
                     shouldUpdate = true;
                 else if (position > 30)
                     shouldUpdate = true;
 
-                if(shouldUpdate)
+                if(shouldUpdate || wasLive)
                 {
                     //Restores broken imports
-                    if(historyVideo.Video.Author.ID.Value == null && historyVideo.Video.Duration == 0)
+                    if(video.IsLive || (video.Duration > 0 && (wasLive || historyVideo.Video.Duration <= 0)) || (!wasLive && historyVideo.Video.Author.ID.Value == null && historyVideo.Video.Duration == 0))
                         historyVideo.Video = video;
 
-                    index.Position = position;
-                    historyVideo.Position = position;
+                    if (shouldUpdate)
+                    {
+                        index.Position = position;
+                        historyVideo.Position = position;
+                    }
                     historyVideo.Date = (date != null) ? date.Value : DateTime.Now;
                     try
                     {
@@ -95,7 +99,7 @@ namespace Grayjay.ClientServer.States
                     {
                         Logger.e(nameof(StateHistory), $"Failed to update history for video [{historyVideo.Video.Name}]: {ex.Message}", ex);
                     }
-                    OnHistoricVideoChanged?.Invoke(video, position);
+                    OnHistoricVideoChanged?.Invoke(video, historyVideo.Position);
                 }
                 return positionBefore;
             }

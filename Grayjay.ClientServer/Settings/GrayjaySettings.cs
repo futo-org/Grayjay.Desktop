@@ -217,6 +217,10 @@ namespace Grayjay.ClientServer.Settings
             [SettingsAdvanced]
             public bool WarmupWidevineOnStartup { get; set; } = false;
 
+            [SettingsField("Restart after Connectivity Loss", SettingsField.DROPDOWN, "Restart playback when gaining connectivity after a loss", 12)]
+            [SettingsDropdownOptions("Never", "Within 10 seconds of loss", "Within 30 seconds of loss", "Within 5 minutes of loss", "Always")]
+            public int ConnectivityLossRestart { get; set; } = 3;
+
             //[SettingsField("Hide Known Broken Livechats", SettingsField.TOGGLE, "Some live chats are known to have compatibility issues with desktop, this setting disables those (Recommended)", 7)]
             //public bool HideBrokenLivechats { get; set; } = true;
         }

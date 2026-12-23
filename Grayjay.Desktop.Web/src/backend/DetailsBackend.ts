@@ -114,8 +114,11 @@ export abstract class DetailsBackend {
         return await Backend.GET(`/details/VideoQualities?videoIndex=` + videoIndex) as any;
     }
 
-    static async watchProgress(url: string, progress: number) {
-        return await Backend.GET(`/details/WatchProgress?url=${encodeURIComponent(url)}&position=${Math.floor(progress)}`);
+    static async hasLiveEnded(url: string): Promise<boolean> {
+        return await Backend.GET(`/details/HasLiveEnded?url=${encodeURIComponent(url)}`);
+    }
+    static async watchProgress(url: string, progress: number, startsAtBeginning = false) {
+        return await Backend.GET(`/details/WatchProgress?url=${encodeURIComponent(url)}&position=${Math.floor(progress)}&startsAtBeginning=${startsAtBeginning}`);
     }
 }
 

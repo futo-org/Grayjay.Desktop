@@ -515,7 +515,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
         const nvi = nextVideoIndex();
         const isDrmError = kind === "drm-license" || kind === "drm" || kind === "drm-unsupported";
-        const stopAndAsk = kind === "dash-decode" || nvi === undefined || isDrmError || kind === "ump-attestation";
+        const stopAndAsk = kind === "dash-decode" || kind === "network" || nvi === undefined || isDrmError || kind === "ump-attestation";
         if (stopAndAsk) {
             console.error("Playback error: " + error, { errorCounter, kind });
             exitFullscreen();
@@ -544,6 +544,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                 message = "The license server refused playback. Reload to try again?";
             } else if (kind === "drm") {
                 message = "DRM playback failed. Reload to try again?";
+            } else if (kind === "network") {
+                message = "The connection was lost, do you want to reload?";
             }
             setTimeout(() => {
                 if (videoSource$() !== erroredSource) {
@@ -657,7 +659,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     });
     let lastProgressUrl: string = "";
     let lastProgressPosition = 0;
-    function handleVideoProgress(progress: number) {
+    function handleVideoProgress(progress: number, startsAtBeginning: boolean) {
         if (isScrubbing) {
             return;
         }
@@ -672,7 +674,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             }
             lastProgressUrl = currentUrl;
             lastProgressPosition = progress;
-            DetailsBackend.watchProgress(currentUrl, progress);
+            DetailsBackend.watchProgress(currentUrl, progress, startsAtBeginning);
         }
     }
 
