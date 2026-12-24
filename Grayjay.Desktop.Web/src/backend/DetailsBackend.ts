@@ -29,10 +29,10 @@ export abstract class DetailsBackend {
     static nextVideoRequestId(): number {
         return ++lastVideoRequestId;
     }
-    static async videoLoad(url: string, requestId: number = DetailsBackend.nextVideoRequestId(), freshClient = false): Promise<IVideoLoadResult> {
+    static async videoLoad(url: string, requestId: number = DetailsBackend.nextVideoRequestId(), freshClient = false, saveHistory = true): Promise<IVideoLoadResult> {
         pendingVideoRequestIds.add(requestId);
         try {
-            const result: IVideoLoadResult = await Backend.GET("/details/VideoLoad?url=" + encodeURIComponent(url) + "&requestId=" + requestId + "&freshClient=" + freshClient);
+            const result: IVideoLoadResult = await Backend.GET("/details/VideoLoad?url=" + encodeURIComponent(url) + "&requestId=" + requestId + "&freshClient=" + freshClient + "&saveHistory=" + saveHistory);
             // A load or close sent after this one owns the view, even when its response arrives first.
             return DetailsBackend.isNewestVideoRequest(requestId) ? { ...result, requestId } : { ...result, requestId, superseded: true };
         } finally {

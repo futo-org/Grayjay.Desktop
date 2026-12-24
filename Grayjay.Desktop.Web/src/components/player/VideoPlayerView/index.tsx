@@ -94,6 +94,7 @@ interface VideoProps {
     onIsPlayingChanged?: (isPlaying: boolean) => void;
     onPreviousVideo?: () => void;
     onNextVideo?: () => void;
+    onVerticalNavigation?: (direction: 1 | -1) => void;
     handleTheatre?: () => void;
     handleEscape?: () => void;
     handleMinimize?: () => void;
@@ -110,9 +111,12 @@ interface VideoProps {
     onVolumeChanged?: (volume: number) => void;
     leftButtonContainerStyle?: JSX.CSSProperties;
     rightButtonContainerStyle?: JSX.CSSProperties;
+    compactControls?: boolean;
+    hideCutOffTime?: boolean;
     onVerifyToggle?: (arg: boolean)=>boolean;
     resumePosition?: Duration;
     loaderUI?: JSX.Element;
+    videoOverlay?: JSX.Element; // Shown over the video, below the controls
     fullscreen?: boolean;
     focusable?: boolean;
     onOptions?: (el: HTMLElement, inputSource: InputSource) => void;
@@ -1878,6 +1882,11 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             onPressLabel: "Toggle Playback",
             onOptions: props.onOptions,
             onDirection: (el, dir, inputSource) => {
+                if (props.onVerticalNavigation && (dir === 'up' || dir === 'down')) {
+                    props.onVerticalNavigation(dir === 'down' ? 1 : -1);
+                    return true;
+                }
+
                 switch (dir) {
                     case 'left':
                         void seek(Duration.fromMillis(Math.max(Math.min(duration().toMillis(), position().toMillis() - 5000), 0)));
@@ -1902,7 +1911,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
 
                 return false;
             },
-            onDirectionLabel: "(WS: Toggle Fullscreen  AD: Seek)"
+            onDirectionLabel: props.onVerticalNavigation ? "(WS: Change Video  AD: Seek)" : "(WS: Toggle Fullscreen  AD: Seek)"
         };
     });
 
@@ -1984,6 +1993,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 </Show>
             </div>
 
+            {props.videoOverlay}
+
             <div
                 classList={{
                     [styles.controls]: !isFullscreen(),
@@ -2039,6 +2050,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     }}
                     onPreviousVideo={props.onPreviousVideo}
                     onNextVideo={props.onNextVideo}
+                    onVerticalNavigation={props.onVerticalNavigation}
                     onOpenSearch={props.onOpenSearch}
                     onSingleFrameForward={() => {
                         if (paused())
@@ -2064,7 +2076,9 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     eventMoved={props.eventMoved}
                     buttons={props.buttons}
                     leftButtonContainerStyle={props.leftButtonContainerStyle}
-                    rightButtonContainerStyle={props.rightButtonContainerStyle}>
+                    rightButtonContainerStyle={props.rightButtonContainerStyle}
+                    compact={props.compactControls}
+                    hideCutOffTime={props.hideCutOffTime}>
                     {props.children}
                 </PlayerControlsView>
             </div>
