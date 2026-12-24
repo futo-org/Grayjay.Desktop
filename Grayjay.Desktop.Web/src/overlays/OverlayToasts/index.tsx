@@ -1,36 +1,78 @@
-
-import { Component, For, JSX, Match, Show, Switch, batch, createContext, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, useContext } from 'solid-js';
+import { Component, For, Show, createMemo } from 'solid-js';
 import styles from './index.module.css';
-import chevron_right from '../../../../assets/icons/icon_chevron_right.svg';
-import warning from '../../assets/icons/icon_warning.svg';
-import OverlayDialog, { DialogDescriptor, DialogDropdown, DialogInputText, IDialogOutput } from '../OverlayDialog';
-
-import { Event0 } from '../../utility/Event'
-import UIOverlay from '../../state/UIOverlay';
-import OverlayDialogLoader, { LoaderDescriptor } from '../OverlayDialogLoader';
 import { ToastDescriptor } from '../OverlayRoot';
-import StateWebsocket from '../../state/StateWebsocket';
 import StateGlobal from '../../state/StateGlobal';
-
+import { proxyImage } from '../../utility';
+import iconQueue from '../../assets/icons/icon_add_to_queue.svg';
 
 export interface OverlayToastsProps {
 };
-const OverlayToasts: Component<OverlayToastsProps> = (props: OverlayToastsProps) => {
-    //TODO: Improve animations
+
+const getToastDuration = (descriptor: ToastDescriptor) =>
+    descriptor.durationMs ?? (descriptor.long ? 3000 : 1500);
+
+const OverlayToasts: Component<OverlayToastsProps> = () => {
+    const queueToasts$ = createMemo(() => StateGlobal.toasts$().filter(x => x.descriptor.variant === "queue-added" || x.descriptor.variant === "queue-exists"));
+    const defaultToasts$ = createMemo(() => StateGlobal.toasts$().filter(x => x.descriptor.variant !== "queue-added" && x.descriptor.variant !== "queue-exists"));
+
     return (
-      <div style="position: absolute; top: 65px; right: 0px; text-align: right; pointer-events: none; z-index: 3">
-        <For each={StateGlobal.toasts$()}>{(item, i) =>
-          <div class={styles.toast} classList={{[styles.expired]: !!item.expired$(), [styles.showing]: !item.expired$()}}>
-            <div class={styles.toastTitle}>
-              {item.descriptor.title}
+      <>
+        <div class={styles.defaultContainer}>
+          <For each={defaultToasts$()}>{(item) =>
+            <div class={styles.toast} classList={{[styles.expired]: !!item.expired$(), [styles.showing]: !item.expired$()}}>
+              <div class={styles.toastTitle}>
+                {item.descriptor.title}
+              </div>
+              <div class={styles.toastText}>
+                {item.descriptor.text}
+              </div>
             </div>
-            <div class={styles.toastText}>
-              {item.descriptor.text}
+          }</For>
+        </div>
+        <div class={styles.queueContainer}>
+          <For each={queueToasts$()}>{(item) =>
+            <div
+              class={styles.queueToast}
+              classList={{
+                [styles.expired]: !!item.expired$(),
+                [styles.showing]: !item.expired$(),
+                [styles.existing]: item.descriptor.variant === "queue-exists"
+              }}
+              onClick={() => StateGlobal.dismissToast(item.descriptor.id)}>
+              <Show when={item.descriptor.thumbnailUrl} fallback={
+                <div class={styles.queueThumbFallback}>
+                  <img class={styles.queueIcon} src={iconQueue} alt="" />
+                </div>
+              }>
+                <img class={styles.queueThumb} src={proxyImage(item.descriptor.thumbnailUrl)} alt="" />
+              </Show>
+              <div class={styles.queueBody}>
+                <div class={styles.queueEyebrowRow}>
+                  <img class={styles.queueIcon} src={iconQueue} alt="" />
+                  <span>{item.descriptor.title ?? "Added to queue"}</span>
+                </div>
+                <div class={styles.queueTitle}>{item.descriptor.text}</div>
+                <Show when={item.descriptor.meta}>
+                  <div class={styles.queueMeta}>{item.descriptor.meta}</div>
+                </Show>
+              </div>
+              <Show when={(item.descriptor.actions?.length ?? 0) > 0}>
+                <div class={styles.queueActions}>
+                  <For each={item.descriptor.actions}>{(action) =>
+                    <button class={styles.queueActionButton} onClick={(ev) => {
+                      ev.stopPropagation();
+                      action.onClick();
+                      StateGlobal.dismissToast(item.descriptor.id);
+                    }}>{action.label}</button>
+                  }</For>
+                </div>
+              </Show>
+              <div class={styles.queueProgress} style={{"animation-duration": `${getToastDuration(item.descriptor)}ms`}} />
             </div>
-          </div>
-        }</For>
-      </div>
+          }</For>
+        </div>
+      </>
     );
-  };
-  
-  export default OverlayToasts;
+};
+
+export default OverlayToasts;
