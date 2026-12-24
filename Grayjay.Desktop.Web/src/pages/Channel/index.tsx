@@ -30,6 +30,7 @@ import { Menus } from '../../Menus';
 import { Portal } from 'solid-js/web';
 import UIOverlay from '../../state/UIOverlay';
 import { useFocus } from '../../FocusProvider';
+import { useVideo } from '../../contexts/VideoProvider';
 import IconButton from '../../components/buttons/IconButton';
 
 interface ChannelTopBarInit {
@@ -185,6 +186,7 @@ const ChannelPage: Component = () => {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const focus = useFocus();
+  const video = useVideo();
 
   console.log(location)
   console.log(params);
@@ -203,6 +205,7 @@ const ChannelPage: Component = () => {
 
   const [canSearchChannel$] = createResourceDefault(() => paramUrl$(), async (u) => u ? await ChannelBackend.CanSearchChannel(u) : false, undefined, false);
   const [canGetChannelPlaylists$] = createResourceDefault(() => paramUrl$(), async (u) => u ? await ChannelBackend.canGetChannelPlaylists(u) : false, undefined, false);
+  const [canGetChannelShorts$] = createResourceDefault(() => paramUrl$(), async (u) => u ? await ChannelBackend.canGetChannelShorts(u) : false, undefined, false);
 
   const updatePager = async (query: string, url?: string) => {
     if (!url) {
@@ -226,6 +229,9 @@ const ChannelPage: Component = () => {
   const tabParam$ = createMemo(() => Array.isArray(params.tab) ? params.tab[0] : params.tab);
   const activeTab$ = createMemo(() => {
     const tab = tabParam$();
+    if (tab === "Shorts") {
+      return canGetChannelShorts$() ? "Shorts" : "Videos";
+    }
     if (tab === "Playlists") {
       return canGetChannelPlaylists$() ? "Playlists" : "Videos";
     }
@@ -243,10 +249,32 @@ const ChannelPage: Component = () => {
   const [playlistsEmpty$, setPlaylistsEmpty] = createSignal(false);
   const [playlistsError$, setPlaylistsError] = createSignal<any>(undefined);
 
-  //Playlists sits at index 1 to match the Android channel tab order.
-  const tabs$ = createMemo(() => canGetChannelPlaylists$()
-    ? ["Videos", "Playlists", "About"]
-    : ["Videos", "About"]);
+  //Loaded once the tab is first opened, then kept while the channel stays the same.
+  const shortsUrl$ = createMemo<string | undefined>((prev) => {
+    const url = paramUrl$();
+    return activeTab$() === "Shorts" || prev === url ? url : undefined;
+  });
+  const [shortsEmpty$, setShortsEmpty] = createSignal(false);
+  const shortsPagerTag = {};
+  const [shortsPager$] = createResourceDefault(() => shortsUrl$(), async (url) => {
+    const pager = await ChannelBackend.channelShortsPager(url);
+    const updateEmpty = () => {
+      if (url === shortsUrl$()) {
+        setShortsEmpty(pager.data.length === 0 && !pager.hasMore);
+      }
+    };
+    updateEmpty();
+    pager.noFilteredItemsEvent.registerOne(shortsPagerTag, updateEmpty);
+    return pager;
+  });
+
+  //Shorts and Playlists follow Videos to match the Android channel tab order.
+  const tabs$ = createMemo(() => [
+    "Videos",
+    ...(canGetChannelShorts$() ? ["Shorts"] : []),
+    ...(canGetChannelPlaylists$() ? ["Playlists"] : []),
+    "About"
+  ]);
   
   const [query$, setQuery] = createSignal<string>("");
   
@@ -435,6 +463,33 @@ const ChannelPage: Component = () => {
                    <ContentGrid pager={channelPager$()} outerContainerRef={scrollContainerRef} />
                   </LoaderContainer>
                 </Show>
+              </Show>
+              <Show when={activeTab$() === "Shorts"}>
+                <LoaderContainer isLoading={shortsPager$.loading || !shortsPager$()} loader={
+                  <div>
+                    <LoaderGrid itemCount={18} />
+                  </div>
+                }>
+                  <Show when={!shortsPager$()?.error} fallback={
+                    <div style="text-align: center;">
+                      <div style="color: #555">
+                        Failed to load Shorts
+                      </div>
+                      <div style="color: #AA0000">
+                        {shortsPager$()?.error?.message ?? shortsPager$()?.error}
+                      </div>
+                    </div>
+                  }>
+                    <Show when={!shortsEmpty$()} fallback={
+                      <div style="text-align: center; color: #555; padding: 32px;">
+                        This channel has no Shorts
+                      </div>
+                    }>
+                      <ContentGrid pager={shortsPager$()} outerContainerRef={scrollContainerRef}
+                        onVideoClick={(short) => video?.actions.openShorts(shortsPager$()!, short)} />
+                    </Show>
+                  </Show>
+                </LoaderContainer>
               </Show>
               <Show when={activeTab$() === "Playlists"}>
                 <Show when={playlistsError$()}>

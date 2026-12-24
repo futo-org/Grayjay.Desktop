@@ -24,12 +24,16 @@ namespace Grayjay.ClientServer.Controllers
             public IPager<PlatformContent> ChannelPager { get; set; }
             public IPager<PlatformContent> ChannelPlaylistsPager { get; set; }
 
+            public IPager<PlatformContent> ChannelShortsPager { get; set; }
+
             public object ChannelPagerLock { get; } = new object();
             public object ChannelPlaylistsPagerLock { get; } = new object();
+            public object ChannelShortsPagerLock { get; } = new object();
         }
 
         private IPager<PlatformContent> EnsureChannelPager() => this.State().ChannelState.ChannelPager ?? throw new BadHttpRequestException("No channel loaded");
         private IPager<PlatformContent> EnsureChannelPlaylistsPager() => this.State().ChannelState.ChannelPlaylistsPager ?? throw new BadHttpRequestException("No channel playlists loaded");
+        private IPager<PlatformContent> EnsureChannelShortsPager() => this.State().ChannelState.ChannelShortsPager ?? throw new BadHttpRequestException("No channel shorts loaded");
 
 
 
@@ -165,6 +169,54 @@ namespace Grayjay.ClientServer.Controllers
                     var playlists = EnsureChannelPlaylistsPager();
                     playlists.NextPage();
                     return playlists.AsPagerResult();
+                }
+            }
+            catch (Exception ex)
+            {
+                return new PagerResult<PlatformContent>()
+                {
+                    Results = new PlatformContent[0],
+                    HasMore = false,
+                    Exception = ex.Message
+                };
+            }
+        }
+
+        [HttpGet]
+        public bool CanGetChannelShorts(string url)
+            => StatePlatform.CanGetChannelShorts(url);
+        [HttpGet]
+        public PagerResult<PlatformContent> ChannelShortsLoad(string url = null)
+        {
+            var state = this.State().ChannelState;
+            try
+            {
+                var pager = new AnonymousContentRefPager(StatePlatform.GetChannelShorts(url ?? state.ChannelLoaded?.Url ?? ""));
+                lock (state.ChannelShortsPagerLock)
+                {
+                    state.ChannelShortsPager = pager;
+                    return pager.AsPagerResult();
+                }
+            }
+            catch (Exception ex)
+            {
+                throw DialogException.FromException("Failed to get channel shorts", ex);
+            }
+        }
+        [HttpGet]
+        public PagerResult<PlatformContent> ChannelShortsNextPage(string pagerId)
+        {
+            var state = this.State().ChannelState;
+            try
+            {
+                lock (state.ChannelShortsPagerLock)
+                {
+                    var shorts = EnsureChannelShortsPager();
+                    // The Shorts viewer keeps paging after the user opens another channel, which replaces this pager.
+                    if (shorts.ID != pagerId)
+                        throw new InvalidOperationException("Another channel's shorts were loaded");
+                    shorts.NextPage();
+                    return shorts.AsPagerResult();
                 }
             }
             catch (Exception ex)

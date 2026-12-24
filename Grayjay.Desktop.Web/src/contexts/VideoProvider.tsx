@@ -1,4 +1,4 @@
-import { createContext, useContext, JSX, ParentComponent, createSignal, Accessor, batch, createMemo, onMount } from "solid-js";
+import { createContext, useContext, JSX, ParentComponent, createEffect, createSignal, Accessor, batch, createMemo, on, onMount } from "solid-js";
 import { shuffleArray, swap } from "../utility";
 import { insertRandomlyAfter, shuffleAroundIndex } from "./queueShuffle";
 import { IOrderedPlatformVideo, WatchLaterBackend } from "../backend/WatchLaterBackend";
@@ -7,7 +7,11 @@ import { Duration } from "luxon";
 import { SettingsBackend } from "../backend/SettingsBackend";
 import StateWebsocket from "../state/StateWebsocket";
 import { DetailsBackend, IVideoLoadResult } from "../backend/DetailsBackend";
+import { ShortsBackend } from "../backend/ShortsBackend";
 import UIOverlay from "../state/UIOverlay";
+import { ContentType } from "../backend/models/ContentType";
+import { IPlatformContent } from "../backend/models/content/IPlatformContent";
+import { Pager } from "../backend/models/pagers/Pager";
 
 export enum VideoState {
     Closed = 0,
@@ -27,7 +31,30 @@ export interface VideoContextState {
     queue?: IPlatformVideo[];
 };
 
+// Set while the queue holds Shorts, which play in their own layout.
+export interface ShortsSession {
+    // Undefined while the Shorts feed loads.
+    pager?: Pager<IPlatformContent>;
+};
+
+// How many Shorts to keep loaded after the current one.
+const SHORTS_LOAD_AHEAD = 3;
+
+// The queue loads a video when its URL changes, so the same URL can't be in there twice.
+const getShortsVideos = (pager: Pager<IPlatformContent>) => {
+    const urls = new Set<string>();
+    return pager.data.filter(item => {
+        const url = item.backendUrl ?? item.url;
+        if (item.contentType !== ContentType.MEDIA || !url || urls.has(url)) {
+            return false;
+        }
+        urls.add(url);
+        return true;
+    }) as IPlatformVideo[];
+};
+
 export interface VideoContextValue {
+    shorts: Accessor<ShortsSession | undefined>;
     state: Accessor<VideoState>;
     index: Accessor<number | undefined>;
     queue: Accessor<IPlatformVideo[] | undefined>;
@@ -45,6 +72,8 @@ export interface VideoContextValue {
     actions: {
         openVideo: (video: IPlatformVideo, time?: Duration, videoState?: VideoState) => void;
         openVideoByUrl: (url: string, time?: Duration, videoState?: VideoState) => void;
+        openShorts: (pager: Pager<IPlatformContent>, short?: IPlatformVideo) => void;
+        openShortsFeed: () => void;
         setQueue: (index: number, queue: IPlatformVideo[], repeat?: boolean, shuffle?: boolean, videoState?: VideoState) => void;
         addToQueue: (v: IPlatformVideo) => void;
         removeFromQueue: (position: number) => void;
@@ -95,9 +124,99 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
     // Kept until the view takes it; valid only while its load is still the newest request.
     let preloadedVideoLoad: IVideoLoadResult | undefined;
 
+    const [shorts, setShorts] = createSignal<ShortsSession | undefined>();
+    const shortsTag = {};
+    const endShorts = () => {
+        shorts()?.pager?.addedItemsEvent.unregister(shortsTag);
+        setShorts(undefined);
+    };
+    const openShorts = (pager: Pager<IPlatformContent>, short?: IPlatformVideo, videoState: VideoState = VideoState.Maximized) => {
+        const videos = getShortsVideos(pager);
+        const shortUrl = short?.backendUrl ?? short?.url;
+        batch(() => {
+            endShorts();
+            pager.addedItemsEvent.registerOne(shortsTag, () => setBaseQueue(getShortsVideos(pager)));
+            setShorts({ pager });
+            setIndex(Math.max(0, videos.findIndex(v => (v.backendUrl ?? v.url) === shortUrl)));
+            setStartTime(undefined);
+            setBaseQueue(videos);
+            setShuffledQueue(undefined);
+            setState(videoState);
+        });
+    };
+    const openShortsFeed = async () => {
+        const session: ShortsSession = {};
+        batch(() => {
+            closeVideo();
+            setShorts(session);
+            setState(VideoState.Maximized);
+        });
+
+        // Closing the viewer or opening something else ends the session.
+        const isCurrent = () => shorts() === session;
+        try {
+            await UIOverlay.catchDialogExceptions(async () => {
+                const pager = await ShortsBackend.shortsPager();
+                if (pager.error && isCurrent()) {
+                    throw pager.error;
+                }
+                for (let i = 0; i < 3 && isCurrent() && pager.hasMore && getShortsVideos(pager).length === 0; i++) {
+                    await pager.nextPage();
+                }
+                if (!isCurrent()) {
+                    return;
+                }
+                if (getShortsVideos(pager).length === 0) {
+                    closeVideo();
+                    UIOverlay.toast("No Shorts found in the enabled sources");
+                    return;
+                }
+                openShorts(pager, undefined, state());
+            }, () => {
+                if (isCurrent()) {
+                    closeVideo();
+                }
+            }, openShortsFeed);
+        } catch (error) {
+            console.error("Failed to load the Shorts feed", error);
+        }
+    };
+
+    let shortsLoading: ShortsSession | undefined;
+    const loadMoreShorts = async (session: ShortsSession) => {
+        const { pager } = session;
+        if (!pager || shortsLoading === session) {
+            return;
+        }
+
+        shortsLoading = session;
+        const needsMore = () => shorts() === session && pager.hasMore && (queue()?.length ?? 0) - 1 - (index() ?? 0) < SHORTS_LOAD_AHEAD;
+        try {
+            // A page can be empty or hold only known videos, so a few of those don't mean the end.
+            let emptyPages = 0;
+            while (needsMore() && emptyPages < 3) {
+                const lengthBefore = queue()?.length;
+                await pager.nextPage();
+                emptyPages = queue()?.length === lengthBefore ? emptyPages + 1 : 0;
+            }
+        } catch (error) {
+            console.error("Failed to load more Shorts", error);
+        } finally {
+            if (shortsLoading === session) {
+                shortsLoading = undefined;
+            }
+        }
+    };
+    createEffect(on([shorts, index], ([session]) => {
+        if (session) {
+            loadMoreShorts(session);
+        }
+    }));
+
     const openVideo = (v: IPlatformVideo, time?: Duration, videoState?: VideoState) => { 
         const desiredVideoState = videoState ?? VideoState.Maximized;
         batch(() => {
+            endShorts();
             setIndex(0);
             setStartTime(time);
             setBaseQueue([ v ]);
@@ -130,6 +249,7 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
         const loadedVideoUrl = videoLoadResult.video.backendUrl ?? videoLoadResult.video.url;
         preloadedVideoLoad = videoLoadResult;
         batch(() => {
+            endShorts();
             setIndex(0);
             setStartTime(time);
             setBaseQueue([ videoLoadResult.video ]);
@@ -163,6 +283,7 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
         const desiredVideoState = videoState ?? VideoState.Maximized;
         const videos = [ ...queue ];
         batch(() => {
+            endShorts();
             setBaseQueue(videos);
             if (shuffleRequested === true) {
                 setShuffledQueue(shuffleArray([ ...videos ]));
@@ -181,7 +302,7 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
     };
     const addToQueue = (video: IPlatformVideo) => { 
         const currentIndex = index();
-        if (currentIndex === undefined) {
+        if (currentIndex === undefined || shorts()) {
             openVideo(video);
             return;
         }
@@ -272,6 +393,7 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
         }
         batch(()=>{
             console.log("Closing video");
+            endShorts();
             setIndex(undefined);
             setBaseQueue(undefined);
             setShuffledQueue(undefined);
@@ -311,6 +433,7 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
     }, "videoProvider");
     
     const value: VideoContextValue = {
+        shorts,
         index,
         queue,
         watchLater,
@@ -333,6 +456,8 @@ export const VideoProvider: ParentComponent<VideoContextProps> = (props) => {
             },
             openVideo,
             openVideoByUrl,
+            openShorts,
+            openShortsFeed,
             setQueue: sq,
             closeVideo,
             addToQueue,

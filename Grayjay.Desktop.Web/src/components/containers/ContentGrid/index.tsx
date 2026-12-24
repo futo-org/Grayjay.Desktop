@@ -47,6 +47,7 @@ export interface ContentGridProps {
     outerContainerRef: HTMLDivElement | undefined;
     useCache?: boolean;
     openChannelButton?: boolean;
+    onVideoClick?: (video: IPlatformVideo) => void;
 };
 
 const ContentGrid: Component<ContentGridProps> = (props) => {
@@ -308,7 +309,9 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                                         groupEscapeTo: { left: ['sidebar'] },
                                         onPress: () => {
                                             const url = item().backendUrl ?? item().url;
-                                            if (url)
+                                            if (url && props.onVideoClick)
+                                                props.onVideoClick(item() as IPlatformVideo);
+                                            else if (url)
                                                 video?.actions.openVideo(item() as IPlatformVideo, undefined, VideoState.Fullscreen);
                                         },
                                         onOptions: (e, inputSource) => {
@@ -318,7 +321,9 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                                     } as FocusableOptions : undefined}
                                     onClick={() => {
                                         const url = item().backendUrl ?? item().url;
-                                        if (url)
+                                        if (url && props.onVideoClick)
+                                            props.onVideoClick(item() as IPlatformVideo);
+                                        else if (url)
                                             video?.actions.openVideo(item() as IPlatformVideo);
                                         }} />
                             </Show>

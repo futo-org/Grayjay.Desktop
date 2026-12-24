@@ -21,6 +21,7 @@ public class WindowState : IDisposable
     public LocalMediaRegistry LocalMedia { get; } = new();
     public PlaylistController.PlaylistState PlaylistState { get; set; } = new PlaylistController.PlaylistState();
     public SearchController.SearchState SearchState { get; set; } = new SearchController.SearchState();
+    public ShortsController.ShortsState ShortsState { get; set; } = new ShortsController.ShortsState();
     public SubscriptionsController.SubscriptionsState SubscriptionsState { get; set; } = new SubscriptionsController.SubscriptionsState();
 
     public WindowState(string id)

@@ -46,6 +46,8 @@ export interface PlayerControlsProps {
     onNextChapter?: () => void;
     onPreviousVideo?: () => void;
     onNextVideo?: () => void;
+    //When set, up and down change the video instead of the volume.
+    onVerticalNavigation?: (direction: 1 | -1) => void;
     onSingleFrameForward?: () => void;
     onSingleFrameBackward?: () => void;
     onIncreasePlaybackSpeed?: () => void;
@@ -58,6 +60,8 @@ export interface PlayerControlsProps {
     chapters?: IChapter[];
     leftButtonContainerStyle?: JSX.CSSProperties;
     rightButtonContainerStyle?: JSX.CSSProperties;
+    compact?: boolean;
+    hideCutOffTime?: boolean;
 };
 
 export interface LiveOffset {
@@ -358,6 +362,14 @@ const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
             }
         }
 
+        if (props.onVerticalNavigation && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+            if (!ev.repeat) {
+                props.onVerticalNavigation(ev.key === "ArrowDown" ? 1 : -1);
+            }
+            ev.preventDefault();
+            return;
+        }
+
         switch (ev.key) {
             case " ":
             case "k":
@@ -532,7 +544,7 @@ const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
     }
 
     return (
-        <div ref={containerRef} class={styles.container}>
+        <div ref={containerRef} class={styles.container} classList={{ [styles.compact]: props.compact, [styles.hideCutOffTime]: props.hideCutOffTime }}>
             <Show when={isSkippable$()}>
                 <div class={styles.skipButton} onClick={props.onSkip}>
                     Skip
@@ -598,7 +610,7 @@ const PlayerControlsView: Component<PlayerControlsProps> = (props) => {
                 <img src={pause} class={styles.pause} alt="pause" style={{display: props.isPlaying ? "block" : "none" }} onClick={(ev)=>onPause(ev)} onDblClick={(e) => e.stopPropagation()} />
                 <img src={props.volume ? ic_volume : ic_mute} class={styles.volume} alt="volume" onClick={(ev)=> onToggleVolume(ev)} onDblClick={(e) => e.stopPropagation()} />
                 <Show when={props.volume !== undefined}>
-                    <div style="position: relative; height: 24px; width: 92px; flex-shrink: 0" onDblClick={(e) => e.stopPropagation()}>
+                    <div class={styles.volumeSlider} onDblClick={(e) => e.stopPropagation()}>
                         <div ref={volumeBar} class={styles.volumeBar} />
                         <div class={styles.volumeBarProgress} style={{ width: `${volumeWidth()}px` }} />
                         <div class={styles.volumeBarHandle} style={{ left: `${volumeWidth()}px` }} />

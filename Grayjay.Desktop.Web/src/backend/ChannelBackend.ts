@@ -39,6 +39,23 @@ export abstract class ChannelBackend {
     static async channelPlaylistsPager(url: string): Promise<Pager<IPlatformContent>> {
         return Pager.fromMethods<IPlatformContent>(() => this.channelPlaylistsLoad(url), this.channelPlaylistsNextPage);
     }
+    static async canGetChannelShorts(url: string): Promise<boolean> {
+        return await Backend.GET("/channel/CanGetChannelShorts?url=" + encodeURIComponent(url)) as boolean;
+    }
+    static async channelShortsLoad(url?: string): Promise<PagerResult<IPlatformContent>> {
+        return await Backend.GET("/channel/ChannelShortsLoad?url=" + encodeURIComponent(url ?? "")) as PagerResult<IPlatformContent>;
+    }
+    static async channelShortsNextPage(pagerId: string): Promise<PagerResult<IPlatformContent>> {
+        return await Backend.GET("/channel/ChannelShortsNextPage?pagerId=" + encodeURIComponent(pagerId)) as PagerResult<IPlatformContent>;
+    }
+    static async channelShortsPager(url: string): Promise<Pager<IPlatformContent>> {
+        let pagerId = "";
+        return Pager.fromMethods<IPlatformContent>(async () => {
+            const result = await this.channelShortsLoad(url);
+            pagerId = result.pagerID ?? "";
+            return result;
+        }, () => this.channelShortsNextPage(pagerId));
+    }
 
 
 }

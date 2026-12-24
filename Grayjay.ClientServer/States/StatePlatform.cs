@@ -31,6 +31,8 @@ namespace Grayjay.Desktop.POC.Port.States
     {
         public static string TAG = "StatePlatform";
 
+        public const string TYPE_SHORTS = "SHORTS";
+
         private static StringArrayStore _enabledClientsPersistent = new StringArrayStore("enabledClients", Array.Empty<string>()).Load();
 
         private static List<GrayjayPlugin> _availableClients = new List<GrayjayPlugin>();
@@ -171,6 +173,8 @@ namespace Grayjay.Desktop.POC.Port.States
         {
             StateWidevine.NoteClientEvaluating(GetClientScript(client));
             client.Initialize();
+            // The engine doesn't define this type, and plugins only report Shorts support when it exists.
+            client.RawExecute($"Type.Feed.Shorts ??= '{TYPE_SHORTS}';");
         }
 
         private static string? GetClientScript(GrayjayPlugin client)
@@ -432,6 +436,76 @@ namespace Grayjay.Desktop.POC.Port.States
                 (client, task) => new PlatformContentPlaceholder(client.Config), Math.Min(40, Math.Max(15, requiredSize?.Invoke() ?? 20)));
         }
 
+        /// <summary>
+        /// Combines the Shorts feeds of the enabled plugins that have one. Throws only when all of them failed.
+        /// </summary>
+        public static IPager<PlatformContent> GetShorts()
+        {
+            var errors = new ConcurrentQueue<Exception>();
+            var pagers = GetEnabledClients()
+                .AsParallel()
+                .Select(client =>
+                {
+                    try
+                    {
+                        return GetClientShorts(client);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.e(nameof(StatePlatform), $"Shorts failed for plugin [{client.Config.Name}]: " + ex.Message, ex);
+                        if (ex is ScriptCaptchaRequiredException capEx)
+                            _ = StateApp.HandleCaptchaException(capEx.Config, capEx);
+                        errors.Enqueue(ex);
+                        return null;
+                    }
+                })
+                .Where(pager => pager != null)
+                .ToList();
+
+            if (pagers.Count == 0)
+            {
+                if (errors.TryPeek(out var error))
+                    throw error;
+                return new EmptyPager<PlatformContent>();
+            }
+
+            // Plugins may need a request per item, so larger pages would delay the first video.
+            var pager = new MultiDistributionPager<PlatformContent>(pagers.ToDictionary(x => x, x => 1f), false, 1);
+            pager.Initialize();
+            return pager;
+        }
+        // Shorts feeds can omit the author, which the engine requires to be defined. The viewer gets it from the video details.
+        private const string SHORTS_FEED_SCRIPT = """
+            (() => {
+                const fillAuthors = (pager) => {
+                    for (const item of pager?.results ?? [])
+                        if (item && item.author === undefined)
+                            item.author = null;
+                };
+                const wrap = (pager) => {
+                    const nextPage = pager.nextPage;
+                    pager.nextPage = function () {
+                        const next = nextPage.call(this);
+                        fillAuthors(this);
+                        return next && next !== this ? wrap(next) : next;
+                    };
+                    fillAuthors(pager);
+                    return pager;
+                };
+                return wrap(source.getShorts());
+            })()
+            """;
+        private static IPager<PlatformContent> GetClientShorts(GrayjayPlugin baseClient)
+        {
+            // The engine has no getShorts, so it's called directly.
+            if (!(bool)baseClient.RawEvaluate("typeof source.getShorts === 'function'"))
+                return null;
+
+            var client = baseClient.FromPool(_pagerClientPool);
+            client.EnsureEnabled();
+            return new V8Pager<PlatformContent>(client, client.EvaluateRawObject(SHORTS_FEED_SCRIPT), (content) => { content.ID.PluginID = client.Config.ID; });
+        }
+
 
         public static PlatformChannel GetChannel(string url)
             => GetChannelClient(url)
@@ -459,6 +533,15 @@ namespace Grayjay.Desktop.POC.Port.States
             if (client == null)
                 throw new ArgumentException($"No plugin to load channel playlists [{url}]");
             return client.FromPool(_channelClientPool).getChannelPlaylists(url) ?? new EmptyPager<PlatformContent>();
+        }
+        public static bool CanGetChannelShorts(string url)
+            => GetChannelClientOrNull(url)?.GetChannelCapabilities().HasType(TYPE_SHORTS) ?? false;
+        public static IPager<PlatformContent> GetChannelShorts(string url)
+        {
+            var client = GetChannelClientOrNull(url);
+            if (client == null)
+                throw new ArgumentException($"No plugin to load channel shorts [{url}]");
+            return GetChannelContent(client, url, TYPE_SHORTS, ResultCapabilities.ORDER_CHONOLOGICAL);
         }
         public static IPager<PlatformContent> GetChannelContent(GrayjayPlugin client, string url = null, string type = null, string order = null)
         {

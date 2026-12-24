@@ -376,6 +376,41 @@
     gap: 24px;
 }
 
+.volumeSlider {
+    position: relative;
+    height: 24px;
+    width: 92px;
+    flex-shrink: 0;
+}
+
+.compact .leftButtonContainer, .compact .buttonContainer {
+    gap: 12px;
+}
+
+.compact .volumeSlider {
+    /* No gap to the icon, so the slider stays open while the mouse moves to it. */
+    margin-left: -12px;
+}
+
+.compact .volumeSlider:not(.volume:hover + .volumeSlider, :hover) {
+    width: 0;
+    overflow: hidden;
+}
+
+/* The duration wraps out of view when there is no room for it. */
+.compact .positionContainer, .hideCutOffTime .positionContainer {
+    height: 24px;
+    line-height: 24px;
+    flex-wrap: wrap;
+    overflow: hidden;
+}
+
+/* An empty first item lets the current time wrap out of view too. */
+.hideCutOffTime .positionContainer::before {
+    content: "";
+    height: 24px;
+}
+
 .pauseArea {
     position: absolute;
     top:70px;

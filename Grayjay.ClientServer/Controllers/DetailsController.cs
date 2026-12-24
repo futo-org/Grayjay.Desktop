@@ -54,6 +54,7 @@ namespace Grayjay.ClientServer.Controllers
             public VideoLocal VideoLocal { get; set; }
             public Subscription VideoSubscription { get; set; }
             public DBHistoryIndex VideoHistoryIndex { get; set; }
+            public bool SaveHistory { get; set; } = true;
             public PlaybackTracker? VideoPlaybackTracker { get; set; }
 
             private long _latestVideoRequestId = 0;
@@ -623,7 +624,7 @@ namespace Grayjay.ClientServer.Controllers
             state.ClearDashManifestLocations();
             state.ClearDashSourceSessions();
             state.VideoSubscription = StateSubscriptions.GetSubscription(video?.Author?.Url ?? videoLocal?.Author?.Url);
-            state.VideoHistoryIndex = video != null ? StateHistory.GetHistoryByVideo(video, true) : null;
+            state.VideoHistoryIndex = video != null && state.SaveHistory ? StateHistory.GetHistoryByVideo(video, true) : null;
             state._lastWatchPositionChange = DateTime.MinValue;
             state._lastWatchPosition = 0;
 
@@ -795,7 +796,7 @@ namespace Grayjay.ClientServer.Controllers
         }
 
         [HttpGet]
-        public VideoLoadResult VideoLoad(string url, long requestId, bool freshClient = false)
+        public VideoLoadResult VideoLoad(string url, long requestId, bool freshClient = false, bool saveHistory = true)
         {
             var state = this.State().DetailsState;
             if (!state.TryBeginVideoLoad(requestId, out var previousTracker))
@@ -803,6 +804,7 @@ namespace Grayjay.ClientServer.Controllers
                 Logger.i(nameof(DetailsController), "Skipping a superseded video load: " + url);
                 return VideoLoadResult.CreateSuperseded();
             }
+            state.SaveHistory = saveHistory;
             DetailsState.ConcludePlaybackTracker(previousTracker, "next video load");
             return LoadVideo(url, requestId, freshClient);
         }
@@ -3270,7 +3272,7 @@ namespace Grayjay.ClientServer.Controllers
             var state = this.State().DetailsState;
             if (url == null)
                 return false;
-            if (url == state.VideoLoaded?.Url && state.VideoHistoryIndex.Url == url)
+            if (url == state.VideoLoaded?.Url && (state.VideoHistoryIndex == null || state.VideoHistoryIndex.Url == url))
             {
                 state.LiveChatManager?.SetVideoPosition(position);
                 try
@@ -3285,6 +3287,8 @@ namespace Grayjay.ClientServer.Controllers
 
                 var video = state.VideoLoaded;
                 var history = state.VideoHistoryIndex;
+                if (history == null)
+                    return false;
                 if(state._lastWatchPositionChange == DateTime.MinValue)
                 {
                     state._lastWatchPosition = position;
