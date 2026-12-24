@@ -114,6 +114,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     let descriptionContainerRef: HTMLDivElement | undefined;
     let containerRef: HTMLDivElement | undefined;
     let videoContainer: HTMLDivElement | undefined;
+    let videoPlayer: HTMLDivElement | undefined;
     let isScrubbing = false;
     let position: Duration | undefined = undefined;
     let errorCounter: number = 0;
@@ -838,6 +839,14 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return { width, height };
     });
 
+    // The player has no height yet when the view takes focus, so the sidebar would get it and swallow back presses.
+    const isPlayerReady$ = createMemo(() => (video?.state() === VideoState.Maximized || video?.state() === VideoState.Fullscreen) && dimensions().height > 0);
+    createEffect(() => {
+        if (isPlayerReady$()) {
+            requestAnimationFrame(() => videoPlayer?.focus({ preventScroll: true }));
+        }
+    });
+
     const theatrePinned = createMemo(() => video?.theatrePinned() && !focus.isControllerMode());
     const minimumMaximumHeight = createMemo(() => {
         var newMinimumMaximum;
@@ -963,6 +972,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         }
     }
     function setVideoPlayerContainerRef(el: HTMLDivElement) {
+        videoPlayer = el;
         setAnchor(new Anchor(el, showSettings$, AnchorStyle.BottomRight));
     }
 
@@ -1769,7 +1779,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         }} classList={{ [styles.minimized]: isMinimized() }} use:focusScope={{
             id: SCOPE_ID,
             initialMode: 'off',
-            defaultFocus: () => videoContainer 
+            // The player registers for focus, not the element around it.
+            defaultFocus: () => videoPlayer
         }}>
             <Show when={video?.state() === VideoState.Maximized && video?.desiredMode() === VideoMode.Standard}>
                 <SideBar alwaysMinimized={true} onNavigate={() => minimize()}></SideBar>
