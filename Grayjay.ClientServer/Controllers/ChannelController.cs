@@ -77,7 +77,7 @@ namespace Grayjay.ClientServer.Controllers
             state.ChannelPager = pager;
             watch.Stop();
             Logger.w(nameof(ChannelController), $"ChannelContentLoad took {watch.Elapsed.TotalMilliseconds}ms");
-            return pager.AsPagerResult();
+            return pager.AsPagerResult(x => x is PlatformVideo video ? StateHistory.AddVideoMetadata(video) : x);
         }
         [HttpGet]
         public bool CanSearchChannel(string url)
@@ -94,7 +94,7 @@ namespace Grayjay.ClientServer.Controllers
             var state = this.State().ChannelState;
             var pager = StatePlatform.SearchChannelContent(url ?? state.ChannelLoaded?.Url ?? "", query);
             state.ChannelPager = pager;
-            return pager.AsPagerResult(x => x is PlatformVideo, y => (PlatformVideo)y);
+            return pager.AsPagerResult(x => x is PlatformVideo, y => StateHistory.AddVideoMetadata((PlatformVideo)y));
         }
         [HttpGet]
         public PagerResult<PlatformContent> ChannelContentNextPage()
@@ -106,7 +106,7 @@ namespace Grayjay.ClientServer.Controllers
                 {
                     var home = EnsureChannelPager();
                     home.NextPage();
-                    return home.AsPagerResult();
+                    return home.AsPagerResult(x => x is PlatformVideo video ? StateHistory.AddVideoMetadata(video) : x);
                 }
             }
             catch (Exception ex)
