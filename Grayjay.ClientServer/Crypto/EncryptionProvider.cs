@@ -9,7 +9,8 @@ public class EncryptionProvider
     private const string KeyAlias = "FUTO_Grayjay";
     private const int IvSize = 12;
     private const int TagSize = 128 / 8;
-    private AesGcm _aesGcm;
+    // AesGcm is not thread-safe, hold a lock on it while using it
+    private readonly AesGcm _aesGcm;
 
     private EncryptionProvider()
     {
@@ -35,7 +36,10 @@ public class EncryptionProvider
         byte[] iv = GenerateIv();
         byte[] encrypted = new byte[decrypted.Length];
         byte[] tag = new byte[TagSize];
-        _aesGcm.Encrypt(iv, decrypted, encrypted, tag);
+        lock (_aesGcm)
+        {
+            _aesGcm.Encrypt(iv, decrypted, encrypted, tag);
+        }
 
         byte[] result = new byte[1 + iv.Length + encrypted.Length + tag.Length];
         result[0] = Version;
@@ -68,7 +72,10 @@ public class EncryptionProvider
         Array.Copy(encrypted, 1 + IvSize, cipherText, 0, cipherText.Length);
 
         byte[] decrypted = new byte[cipherText.Length];
-        _aesGcm.Decrypt(iv, cipherText, tag, decrypted);
+        lock (_aesGcm)
+        {
+            _aesGcm.Decrypt(iv, cipherText, tag, decrypted);
+        }
         return decrypted;
     }
 

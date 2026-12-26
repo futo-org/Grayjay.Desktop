@@ -22,5 +22,13 @@ namespace Grayjay.Desktop.Tests
             var decrypted = EncryptionProvider.Instance.Decrypt(encrypted);
             CollectionAssert.AreEqual(data, decrypted);
         }
+
+        [TestMethod]
+        public void Test_ConcurrentRoundtrip()
+        {
+            var data = GenerateRandomBytes(600);
+            Parallel.For(0, 20000, new ParallelOptions { MaxDegreeOfParallelism = 4 }, _ =>
+                Assert.IsTrue(data.SequenceEqual(EncryptionProvider.Instance.Decrypt(EncryptionProvider.Instance.Encrypt(data)))));
+        }
     }
 }
