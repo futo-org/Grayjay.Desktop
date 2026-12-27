@@ -1,5 +1,6 @@
 using System.Reflection;
 using Grayjay.ClientServer.Pagers;
+using Grayjay.ClientServer.Pooling;
 using Grayjay.Desktop.POC.Port.States;
 using Grayjay.Engine;
 using Grayjay.Engine.Models.Feed;
@@ -25,6 +26,13 @@ public class ShortsTests
                 isLive: false
             });
         }
+        """;
+
+    // Reports Shorts the way the YouTube plugin does: only when the app defines the type.
+    private const string ChannelScript = VideoScript + """
+        source.isChannelUrl = url => url.startsWith("https://example.com/" + plugin.config.id);
+        source.getChannelCapabilities = () => new ResultCapabilities(Type.Feed.Shorts ? [Type.Feed.Videos, Type.Feed.Shorts] : [Type.Feed.Videos], [], []);
+        source.getChannelContents = (url, type, order) => new VideoPager([short(url + "/" + type + "/" + order)], false);
         """;
 
     private const string MixedOnlyChannelScript = VideoScript + """
@@ -193,6 +201,35 @@ public class ShortsTests
     }
 
     private static string ChannelUrl(GrayjayPlugin plugin) => "https://example.com/" + plugin.Config.ID;
+
+    [TestMethod]
+    [Timeout(30000)]
+    public void MainAndPooledClientsReportShorts()
+    {
+        using var plugin = CreatePlugin(ChannelScript);
+        var pooled = new PlatformClientPool(plugin).GetClient(1);
+
+        Assert.AreNotSame(plugin, pooled);
+        Assert.IsTrue(plugin.GetChannelCapabilities().HasType(StatePlatform.TYPE_SHORTS), "main client");
+        Assert.IsTrue(pooled.GetChannelCapabilities().HasType(StatePlatform.TYPE_SHORTS), "pooled client");
+        plugin.Disable();
+    }
+
+    [TestMethod]
+    [Timeout(30000)]
+    public void ChannelShortsAreRequestedFromThePlugin()
+    {
+        using var enabled = new EnabledPlugins(ChannelScript, MixedOnlyChannelScript);
+        var url = ChannelUrl(enabled.Plugins[0]);
+
+        Assert.IsTrue(StatePlatform.CanGetChannelShorts(url));
+        Assert.IsFalse(StatePlatform.CanGetChannelShorts(ChannelUrl(enabled.Plugins[1])), "plugin without Shorts");
+        Assert.IsFalse(StatePlatform.CanGetChannelShorts("https://example.com/unknown"), "no plugin");
+
+        PlatformContent content = StatePlatform.GetChannelShorts(url).GetResults().Single();
+        Assert.AreEqual(url + "/SHORTS/CHRONOLOGICAL", content.Url);
+        Assert.AreEqual(enabled.Plugins[0].Config.ID, content.ID.PluginID);
+    }
 
     [TestMethod]
     [Timeout(30000)]

@@ -576,6 +576,15 @@ namespace Grayjay.Desktop.POC.Port.States
                 throw new ArgumentException($"No plugin to load channel playlists [{url}]");
             return client.FromPool(_channelClientPool).getChannelPlaylists(url) ?? new EmptyPager<PlatformContent>();
         }
+        public static bool CanGetChannelShorts(string url)
+            => GetChannelClientOrNull(url)?.GetChannelCapabilities().HasType(TYPE_SHORTS) ?? false;
+        public static IPager<PlatformContent> GetChannelShorts(string url)
+        {
+            var client = GetChannelClientOrNull(url);
+            if (client == null)
+                throw new ArgumentException($"No plugin to load channel shorts [{url}]");
+            return GetChannelContent(client, url, TYPE_SHORTS, ResultCapabilities.ORDER_CHONOLOGICAL);
+        }
         public static IPager<PlatformContent> GetChannelContent(GrayjayPlugin client, string url = null, string type = null, string order = null)
         {
             return client.FromPool(_channelClientPool)

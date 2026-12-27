@@ -47,7 +47,12 @@ export interface ContentGridProps {
     outerContainerRef: HTMLDivElement | undefined;
     useCache?: boolean;
     openChannelButton?: boolean;
+    onVideoClick?: (video: IPlatformVideo) => void;
+    shortsLayout?: { minimumItemsPerRow: number, maximumItemsPerRow: number, maximumRows?: number };
 };
+
+const SHORTS_ASPECT_RATIO = 9 / 16;
+const SHORTS_PADDING = 20;
 
 const ContentGrid: Component<ContentGridProps> = (props) => {
     const video = useVideo();
@@ -70,7 +75,9 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
         if (!(item.backendUrl ?? item.url))
             return;
 
-        if (item.metadata?.isShort)
+        if (props.onVideoClick)
+            props.onVideoClick(item);
+        else if (item.metadata?.isShort)
             video?.actions.openShort(item);
         else
             video?.actions.openVideo(item, undefined, videoState);
@@ -270,6 +277,8 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
         //onSettings={(e) => onSettingsClicked(e, playlist)}
     };
 
+    const imageStyle$ = () => props.shortsLayout ? { "aspect-ratio": SHORTS_ASPECT_RATIO } : undefined;
+
     let containerRef: HTMLDivElement | undefined;
     return (
         <div class={styles.container} ref={containerRef}>
@@ -279,11 +288,16 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                     addedItems={props.pager?.addedFilteredItemsEvent}
                     modifiedItems={props.pager?.modifiedFilteredItemsEvent}
                     removedItems={props.pager?.removedFilteredItemsEvent}
-                    itemWidth={300}
+                    itemWidth={props.shortsLayout ? 240 : 300}
+                    minimumItemsPerRow={props.shortsLayout?.minimumItemsPerRow}
+                    maximumItemsPerRow={props.shortsLayout?.maximumItemsPerRow}
+                    maximumRowsVisible={props.shortsLayout?.maximumRows}
                     overscan={2}
                     calculateHeight={(width) => {
                         const aspectRatio = 16 / 9;
-                        const thumbnailHeight = width / aspectRatio;
+                        const thumbnailHeight = props.shortsLayout
+                            ? (width - SHORTS_PADDING) / SHORTS_ASPECT_RATIO + SHORTS_PADDING
+                            : width / aspectRatio;
                         const margin1 = 16;
                         const fontSize = 18;
                         const textHeight = 2.4 * fontSize;
@@ -295,7 +309,7 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                     autosizeWidth={true}
                     notifyEndOnLast={5}
                     onScroll={()=>{}}
-                    onEnd={onScrollEnd}
+                    onEnd={props.shortsLayout?.maximumRows ? undefined : onScrollEnd}
                     style={{
                         /*"margin-left": "15px",*/
                         /*"margin-top": "15px",*/
@@ -309,6 +323,7 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                             <Show when={item()?.contentType == ContentType.MEDIA}>
                                 <VideoThumbnailView video={item() as IPlatformVideo}
                                     useCache={!!props?.useCache}
+                                    imageStyle={imageStyle$()}
                                     onSettings={(e, content)=> onSettingsClicked(e, content, "pointer")}
                                     onAddtoQueue={(e, content)=>video?.actions.addToQueue(content as IPlatformVideo)}
                                     focusableOpts={item() ? {
@@ -397,7 +412,7 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                                 {renderCreator(index, createMemo(() => item() as IPlatformAuthorLink), row, col)}
                             </Show>
                             <Show when={item()?.contentType == ContentType.PLACEHOLDER}>
-                                <PlaceholderThumbnailView placeholder={item() as IPlatformContentPlaceholder} />
+                                <PlaceholderThumbnailView placeholder={item() as IPlatformContentPlaceholder} imageStyle={imageStyle$()} />
                             </Show>
                         </>
                     } />

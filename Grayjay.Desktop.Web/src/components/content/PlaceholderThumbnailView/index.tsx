@@ -11,13 +11,14 @@ import { IPlatformContentPlaceholder } from '../../../backend/models/content/IPl
 interface PlaceholderProps {
   placeholder?: IPlatformContentPlaceholder;
   style?: JSX.CSSProperties;
+  imageStyle?: JSX.CSSProperties;
 }
 
 const PlaceholderThumbnailView: Component<PlaceholderProps> = (props) => {
   return (
     <div class={styles.container} style={props.style}>
       <Show when={!props.placeholder?.error}>
-        <div class={styles.placeholderThumbnail}>
+        <div class={styles.placeholderThumbnail} style={props.imageStyle}>
           <SkeletonDiv>
             <Show when={props.placeholder?.placeholderIcon}>
               <img src={props.placeholder?.placeholderIcon} class={styles.placeholderIcon} />
