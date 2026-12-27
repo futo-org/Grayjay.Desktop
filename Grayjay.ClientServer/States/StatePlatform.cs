@@ -92,6 +92,7 @@ namespace Grayjay.Desktop.POC.Port.States
                 Logger.i(nameof(StatePlatform), $"Client [{plugin.Config.Name}] settings changed, reloading");
                 client.UpdateDescriptor(plugin);
                 await ReloadClient(plugin.Config.ID, needReload);
+                StateWebsocket.SourceSettingsApplied();
             };
             StatePlugins.OnPluginAuthChanged += async (plugin) =>
             {
@@ -979,6 +980,7 @@ namespace Grayjay.Desktop.POC.Port.States
                             }
                         }
                     });
+                    StateWebsocket.EnabledClientsChanged();
                     taskResult.SetResult();
                 }
                 catch(Exception ex)

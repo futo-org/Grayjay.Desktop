@@ -1,4 +1,4 @@
-import { createResource, type Component, Show, onMount } from 'solid-js';
+import { createRenderEffect, createResource, type Component, Show, onMount } from 'solid-js';
 
 import styles from './index.module.css';
 import { HomeBackend } from '../../backend/HomeBackend';
@@ -24,10 +24,11 @@ const HomePage: Component = () => {
   const nav = useNavigate();
   
   //createResource(async () => await HomeBackend.homePagerLazy());
-  const lastHomeMillis = Math.abs(StateGlobal.lastHomeTime$()?.diffNow().toMillis());
-  if((lastHomeMillis ?? 0) > 2 * 60 * 1000) {
-    StateGlobal.reloadHome();
-  }
+  createRenderEffect(() => {
+    const lastHomeMillis = Math.abs(StateGlobal.lastHomeTime$()?.diffNow().toMillis() ?? 0);
+    if(lastHomeMillis > 2 * 60 * 1000)
+      StateGlobal.reloadHome();
+  });
   console.log("Home page with resource: ", homePager());
   console.log("Home page with resource state: ", homePager.state);
   
