@@ -43,6 +43,11 @@ namespace Grayjay.ClientServer.States
         {
             return GetHistoryIndex(url)?.Position ?? 0;
         }
+        public static long GetHistoryDuration(string url)
+        {
+            var index = GetHistoryIndex(url);
+            return index != null ? _history.Get(index.ID)?.Object?.Video?.Duration ?? 0 : 0;
+        }
 
         public static bool IsHistoryWatched(string url, long duration)
         {
@@ -201,6 +206,9 @@ namespace Grayjay.ClientServer.States
         public static PlatformVideo AddVideoMetadata(PlatformVideo video)
         {
             long watched = StateHistory.GetHistoryPosition(video.Url);
+            // Some feeds, like YouTube's RSS, have no duration, which the progress needs.
+            if (watched > 0 && video.Duration <= 0 && !video.IsLive)
+                video.Duration = GetHistoryDuration(video.Url);
             // Replaced instead of changed, because the video can be getting saved to the cache.
             video.Metadata = new Dictionary<string, object>(video.Metadata)
             {
