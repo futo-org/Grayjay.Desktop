@@ -19,6 +19,8 @@ namespace Grayjay.ClientServer.Models.Sources
 
         public bool HasUpdate { get; set; }
 
+        public bool HasShortsFeed { get; set; }
+
         public static PluginConfigState FromClient(GrayjayPlugin plugin)
         {
             return new PluginConfigState()
@@ -29,7 +31,8 @@ namespace Grayjay.ClientServer.Models.Sources
                 CapabilitiesSearch = plugin.GetSearchCapabilities(),
                 HasLoggedIn = plugin.Descriptor.HasLoggedIn,
                 HasCaptcha = plugin.Descriptor.HasCaptcha,
-                HasUpdate = StatePlugins.HasUpdate(plugin.ID)
+                HasUpdate = StatePlugins.HasUpdate(plugin.ID),
+                HasShortsFeed = StatePlatform.HasShortsFeed(plugin)
             };
         }
     }

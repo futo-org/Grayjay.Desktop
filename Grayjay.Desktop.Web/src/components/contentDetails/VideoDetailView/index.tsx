@@ -10,6 +10,9 @@ import ic_fullscreen from '../../../assets/icons/icon_32_fullscreen.svg';
 import ic_cast from '../../../assets/icons/icon_32_cast.svg';
 import error from '../../../assets/icons/icon_error.svg';
 import iconDownload from '../../../assets/icons/icon24_download.svg';
+import iconComment from '../../../assets/icons/icon24_comment.svg';
+import iconLink from '../../../assets/icons/icon_link.svg';
+import iconCreator from '../../../assets/icons/icon_nav_creators.svg';
 import share from '../../../assets/icons/icon24_Share.svg';
 import ic_chevron_down from '../../../assets/icons/icon_chrevron_down.svg';
 import ic_close from '../../../assets/icons/icon24_close.svg';
@@ -54,6 +57,7 @@ import pinned_fill from '../../../assets/icons/pinned-fill.svg';
 import pinned from '../../../assets/icons/pinned.svg';
 import loop_inactive from '../../../assets/icons/icon_loop_inactive.svg';
 import loop_active from '../../../assets/icons/icon_loop_active.svg';
+import ic_play_next from '../../../assets/icons/icon_play_next.svg';
 import { RatingTypes } from "../../../backend/models/IRating";
 import RatingView from "../../RatingView";
 import SearchBar from "../../topbars/SearchBar";
@@ -64,6 +68,8 @@ import { ILiveChatWindowDescriptor } from "../../../backend/models/comments/ILiv
 import LiveChatRemoteWindow from "../../LiveChatRemoteWindow";
 import { HistoryBackend } from "../../../backend/HistoryBackend";
 import StateGlobal from "../../../state/StateGlobal";
+import { SettingsBackend } from "../../../backend/SettingsBackend";
+import { ShortEnd } from "../../../shorts";
 import StateSync from "../../../state/StateSync";
 import { SyncDevice } from "../../../backend/models/sync/SyncDevice";
 import { SyncBackend } from "../../../backend/SyncBackend";
@@ -160,7 +166,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         const preloaded = freshClient ? undefined : video?.actions.takePreloadedVideoLoad(url);
         try {
             return await UIOverlay.catchDialogExceptions(async ()=>{
-                const result = preloaded ?? await DetailsBackend.videoLoad(url, undefined, freshClient);
+                const result = preloaded ?? await DetailsBackend.videoLoad(url, undefined, freshClient, !!video?.shorts());
                 if (result.superseded) {
                     // A newer load or a close owns the view now.
                     return undefined;
@@ -188,7 +194,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         videoLoadedResource.refetch();
     }, { defer: true }));
 
-    const [commentsPager$] = createResource<Pager<RefItem<ISerializedComment>>>(() => videoLoaded$(), async (videoLoaded: any) => (!videoLoaded) ? undefined : await DetailsBackend.commentsPager());
+    const [shortsCommentsVisible$, setShortsCommentsVisible] = createSignal(false);
+    const [commentsPager$] = createResource<Pager<RefItem<ISerializedComment>>>(() => video?.shorts() && !shortsCommentsVisible$() ? undefined : videoLoaded$(), async (videoLoaded: any) => (!videoLoaded) ? undefined : await DetailsBackend.commentsPager());
     const [videoChapters$, videoChaptersResource] = createResourceDefault(()=> videoLoaded$()?.url, async (url)=>{
         const result = (!url) ? undefined : (await DetailsBackend.getVideoChapters(url));
         console.log("Video chapters:", result);
@@ -203,7 +210,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             return undefined;
         }
     });
-    const [recomPager$] = createResource<Pager<IPlatformContent>>(() => videoLoaded$(), async (videoLoaded: any) => {
+    const [recomPager$] = createResource<Pager<IPlatformContent>>(() => video?.shorts() ? undefined : videoLoaded$(), async (videoLoaded: any) => {
         if(!videoLoaded)
             return undefined;
         const result =  await DetailsBackend.recommendationsPager(videoLoaded.url);
@@ -397,13 +404,33 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             setRepliesParents(undefined);
         })
     };
+    createEffect(on(currentVideoUrl$, hideReplies, { defer: true }));
+    createEffect(on(() => video?.shorts(), () => setShortsCommentsVisible(false), { defer: true }));
+
+    const showReplies = async (parent: RefItem<ISerializedComment> | undefined) => {
+        if (!parent) {
+            return;
+        }
+        if (parent.object.replyCount <= 0) {
+            return;
+        }
+        console.log("show replies for", parent);
+
+        batch(() => {
+            setRepliesParents([ parent.object ]);
+            setRepliesVisible(true);
+        });
+
+        setRepliesPager(await DetailsBackend.repliesPager(parent.refID ?? ""));
+    };
 
     let repliesOverlayScrollContainerRef: HTMLDivElement | undefined;
+    let shortsCommentsScrollContainerRef: HTMLDivElement | undefined;
 
     const previousVideoIndex = () => {
         const index = video?.index();
         const queue = video?.queue();
-        const repeat = video?.repeat();
+        const repeat = video?.repeat() && !video?.shorts();
 
         console.info("previous video index", { currentIndex: index, queue, repeat });
 
@@ -425,7 +452,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     const nextVideoIndex = () => {
         const index = video?.index();
         const queue = video?.queue();
-        const repeat = video?.repeat();
+        const repeat = video?.repeat() && !video?.shorts();
 
         console.info("next video index", {currentIndex: index, queue, repeat});
 
@@ -444,9 +471,108 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         }
     };
 
+    const navigateShorts = (direction: 1 | -1) => {
+        if (repliesVisible$()) {
+            return;
+        }
+
+        const index = direction > 0 ? nextVideoIndex() : previousVideoIndex();
+        if (index !== undefined) {
+            video?.actions.setIndex(index);
+        }
+    };
+
+    const shortEnd$ = () => StateGlobal.settings$()?.object?.shorts?.whenShortEnds ?? ShortEnd.Loop;
+    const shortEndText$ = () => "When a Short Ends: " + ["Loop", "Play next", "Stop"][shortEnd$()];
+    const shortEndIcon$ = () => [loop_active, ic_play_next, loop_inactive][shortEnd$()];
+    const changeShortEnd = () => {
+        const settings = StateGlobal.settings$()?.object;
+        if (settings?.shorts) {
+            settings.shorts.whenShortEnds = (shortEnd$() + 1) % 3;
+            void SettingsBackend.settingsSave(settings);
+        }
+    };
+
+    let shortsSlidesRef: HTMLDivElement | undefined;
+    let shortsPoster: HTMLImageElement | undefined;
+    // There is one player, so the old Short slides out as a still while the thumbnail of the new one slides in.
+    createEffect(on(currentVideoUrl$, (url, _, previousIndex?: number) => {
+        const index = untrack(() => video?.shorts() ? video.index() : undefined);
+        if (!shortsSlidesRef || !url || index === undefined) {
+            shortsSlidesRef?.replaceChildren();
+            return undefined;
+        }
+
+        let outgoing: HTMLElement | undefined;
+        const videoElement = shortsSlidesRef.parentElement?.querySelector("video");
+        if (previousIndex !== undefined) {
+            if (shortsPoster?.isConnected) {
+                outgoing = shortsPoster;
+            } else if (videoElement?.videoWidth) {
+                const still = document.createElement("canvas");
+                still.width = videoElement.videoWidth;
+                still.height = videoElement.videoHeight;
+                still.getContext("2d")?.drawImage(videoElement, 0, 0);
+                outgoing = still;
+            }
+        }
+
+        shortsPoster = document.createElement("img");
+        shortsPoster.referrerPolicy = "no-referrer";
+        const thumbnailUrl = getBestThumbnail(untrack(currentVideo$)?.thumbnails)?.url;
+        if (thumbnailUrl) {
+            shortsPoster.src = thumbnailUrl;
+        }
+        shortsSlidesRef.replaceChildren(...(outgoing ? [outgoing] : []), shortsPoster);
+
+        if (previousIndex !== undefined && previousIndex !== index) {
+            const from = index > previousIndex ? "100%" : "-100%";
+            const to = index > previousIndex ? "-100%" : "100%";
+            const timing: KeyframeAnimationOptions = { duration: 350, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "both" };
+            outgoing?.animate({ translate: ["0 0", `0 ${to}`] }, timing);
+            shortsPoster.animate({ translate: [`0 ${from}`, "0 0"] }, timing);
+        }
+        return index;
+    }));
+    const hideShortsPoster = async () => {
+        const poster = shortsPoster;
+        if (!poster?.isConnected || !videoLoadedIsValid$()) {
+            return;
+        }
+        await Promise.allSettled(poster.getAnimations().map(animation => animation.finished));
+        if (poster === shortsPoster) {
+            shortsSlidesRef?.replaceChildren();
+        }
+    };
+
+    let lastShortsWheel = 0;
+    const handleShortsWheel = (ev: WheelEvent) => {
+        if (!isShortsView$() || showSettings$()) {
+            return;
+        }
+
+        ev.preventDefault();
+        ev.stopPropagation();
+        // One scroll changes one Short, however long it is. The pause covers moving the finger back up the wheel.
+        const isNewGesture = ev.timeStamp - lastShortsWheel > 400;
+        lastShortsWheel = ev.timeStamp;
+        if (ev.deltaY !== 0 && isNewGesture) {
+            navigateShorts(ev.deltaY > 0 ? 1 : -1);
+        }
+    };
+
     const handleEnded = async () => {
         const currentIndex = video?.index();
         if (currentIndex === undefined) {
+            return;
+        }
+
+        if (video?.shorts()) {
+            if (shortEnd$() === ShortEnd.Loop) {
+                eventRestart.invoke();
+            } else if (shortEnd$() === ShortEnd.PlayNext) {
+                navigateShorts(1);
+            }
             return;
         }
 
@@ -790,6 +916,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return res;
     });
 
+    const isShortsView$ = createMemo(() => !!video?.shorts() && !isMinimized());
+    const isShortsWindowed$ = () => isShortsView$() && video?.state() !== VideoState.Fullscreen;
+    const desiredMode$ = createMemo(() => video?.shorts() ? VideoMode.Theatre : (video?.desiredMode() ?? VideoMode.Theatre));
+
     const shouldShowQueue = createMemo(() => {
         const queueLength = video?.queue()?.length;
         return queueLength !== undefined && queueLength > 1 ? true : false;
@@ -822,7 +952,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return !sideBarVisible || dimensions().width < 1350;
     });
 
-    const mode = createMemo(() => isMinimized() ? VideoMode.Theatre : (video?.desiredMode() ?? VideoMode.Theatre));
+    const mode = createMemo(() => isMinimized() ? VideoMode.Theatre : desiredMode$());
     const eventMoved = new Event0();
     const eventRestart = new Event0();
     const maximumColumnWidth = createMemo(() => {
@@ -848,7 +978,18 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     });
 
     const theatrePinned = createMemo(() => video?.theatrePinned() && !focus.isControllerMode());
+    const SHORTS_MARGIN = 16;
+    const SHORTS_GAP = 24;
+    const SHORTS_MIN_SIDE_WIDTH = 240;
+    const shortsPlayerWidth$ = createMemo(() => {
+        const d = dimensions();
+        return Math.max(240, Math.min((d.height - 2 * SHORTS_MARGIN) * 9 / 16, d.width - 2 * (SHORTS_MARGIN + SHORTS_GAP + SHORTS_MIN_SIDE_WIDTH)));
+    });
     const minimumMaximumHeight = createMemo(() => {
+        if (isShortsView$()) {
+            return { minimum: dimensions().height, maximum: dimensions().height };
+        }
+
         var newMinimumMaximum;
         if (mode() === VideoMode.Theatre) {
             const isMaximized = video?.state() === VideoState.Maximized;
@@ -974,6 +1115,9 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     }
     function setVideoPlayerContainerRef(el: HTMLDivElement) {
         videoPlayer = el;
+        // In fullscreen, wheel events over the player don't reach the listener on the element around it.
+        el.addEventListener("wheel", handleShortsWheel);
+        el.addEventListener("loadeddata", hideShortsPoster, true);
         setAnchor(new Anchor(el, showSettings$, AnchorStyle.BottomRight));
     }
 
@@ -1057,8 +1201,13 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return {
             title: "Playback settings",
             items: [
+                ... focus.lastInputSource() !== "pointer" && video?.shorts() ? [
+                    new MenuItemButton("Comments", iconComment, undefined, () => setShortsCommentsVisible(true)),
+                    new MenuItemButton("Open channel", iconCreator, undefined, () => onClickAuthor(), !author$()?.url),
+                    new MenuItemButton("Copy link", iconLink, undefined, () => copyShareUrl())
+                ] : [],
                 ... focus.lastInputSource() !== "pointer" ? [ 
-                    new MenuItemButton(
+                    video?.shorts() ? new MenuItemButton(shortEndText$(), shortEndIcon$(), undefined, changeShortEnd) : new MenuItemButton(
                         video?.repeat() ? "Disable Repeat" : "Enable Repeat",
                         video?.repeat() ? loop_active : loop_inactive,
                         undefined,
@@ -1641,7 +1790,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         };
     }), async (obj) => {
         const url = obj.url;
-        return obj.videoLoadedIsValid && url ? Duration.fromMillis(await HistoryBackend.getHistoricalPosition(url) * 1000) : undefined;
+        return obj.videoLoadedIsValid && url && !video?.shorts() ? Duration.fromMillis(await HistoryBackend.getHistoricalPosition(url) * 1000) : undefined;
     });
 
     function sendToDevice(dev: SyncDevice) {
@@ -1740,7 +1889,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
     const scrollContainerWidth = createMemo(() => {
         if (video?.state() === VideoState.Maximized) {
-            if (video?.desiredMode() === VideoMode.Standard) {
+            if (desiredMode$() === VideoMode.Standard) {
                 return "calc(100vw - 48px)";
             } else {
                 return "100vw";
@@ -1768,6 +1917,96 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         }
     }
 
+    const copyShareUrl = async () => {
+        await navigator.clipboard.writeText(shareUrl$() ?? "");
+        UIOverlay.toast("Link copied to clipboard");
+    };
+
+    const renderShortsComments = () => (
+        <div class={styles.shortsComments} use:focusScope={{
+            id: "video-detail-view-shorts-comments",
+            // Keys and controllers can't reach the comments from the player, as its directions change the video.
+            initialMode: focus.lastInputSource() === "pointer" ? 'on' : 'trap'
+        }}>
+            <div class={styles.shortsCommentsHeader}>
+                Comments
+                <IconButton icon={ic_close} variant="ghost" iconInset="6px" onClick={() => setShortsCommentsVisible(false)} focusableOpts={{
+                    onPress: () => setShortsCommentsVisible(false),
+                    onBack: () => (setShortsCommentsVisible(false), true)
+                }} />
+            </div>
+            <Show when={videoLoadedIsValid$() && commentsPager$.state === "ready" && commentsPager$()} keyed fallback={
+                <div class={styles.shortsCommentsMessage}><Loader /></div>
+            }>
+                {(pager) => (
+                    <Show when={pager.data.length > 0} fallback={
+                        <div class={styles.shortsCommentsMessage}>
+                            {pager.error ? (pager.error.title ?? pager.error.message ?? pager.error) : "No comments"}
+                        </div>
+                    }>
+                        <ScrollContainer ref={shortsCommentsScrollContainerRef}>
+                            <FlexibleArrayList outerContainerRef={shortsCommentsScrollContainerRef}
+                                onEnd={onScrollEnd}
+                                addedItems={pager.addedItemsEvent}
+                                modifiedItems={pager.modifiedItemsEvent}
+                                removedItems={pager.removedItemsEvent}
+                                items={pager.data}
+                                builder={(_, item) => (
+                                    <CommentView
+                                        style={{ "padding": "12px 16px" }}
+                                        editable={false}
+                                        comment={item()?.object}
+                                        onClick={(ev) => handleContainerClick(ev)}
+                                        onRepliesClicked={() => showReplies(item())}
+                                        focusableOpts={item() ? {
+                                            onPress: () => showReplies(item()),
+                                            onBack: () => (setShortsCommentsVisible(false), true)
+                                        } : undefined} />
+                                )} />
+                        </ScrollContainer>
+                    </Show>
+                )}
+            </Show>
+        </div>
+    );
+
+    const renderShortsPanel = () => (
+        <div class={styles.shortsPanel} onWheel={(ev) => {
+            if (shortsCommentsVisible$()) {
+                ev.stopPropagation();
+            }
+        }}>
+            <Show when={shortsCommentsVisible$()}>
+                {renderShortsComments()}
+            </Show>
+            <div class={styles.shortsAuthor}>
+                <Show when={isThumbnailValid$()}>
+                    <img src={author$()?.thumbnail} style={{ cursor: authorCursor$() }} alt="author" onClick={onClickAuthor} referrerPolicy='no-referrer' />
+                </Show>
+                <div class={styles.shortsAuthorName} style={{ cursor: authorCursor$() }} onClick={onClickAuthor}>{author$()?.name}</div>
+                <Show when={author$()?.url}>
+                    <SubscribeButton small={true} author={author$()?.url} style={{ "width": "110px", "flex-shrink": 0 }} />
+                </Show>
+            </div>
+            <div class={styles.shortsTitle}>{name$()}</div>
+            <div class={styles.metadata}>{metadata$()}</div>
+            <Show when={videoLoadedIsValid$()}>
+                <RatingView rating={videoLoaded$()?.rating} />
+            </Show>
+            <div class={styles.shortsButtons}>
+                <PillButton icon={iconComment} text="Comments" onClick={() => setShortsCommentsVisible(!shortsCommentsVisible$())} />
+                <PillButton icon={iconLink} text="Copy link" onClick={copyShareUrl} />
+            </div>
+        </div>
+    );
+
+    const renderShortsNavigation = () => (
+        <div class={styles.shortsNavigation}>
+            <IconButton icon={ic_minimize} alt="previous" width="56px" height="56px" iconInset="14px" style={{ transform: "rotate(180deg)", opacity: video?.index() === 0 ? 0.3 : undefined }} onClick={() => navigateShorts(-1)} />
+            <IconButton icon={ic_minimize} alt="next" width="56px" height="56px" iconInset="14px" style={{ opacity: (video?.index() ?? 0) + 1 >= (video?.queue()?.length ?? 0) ? 0.3 : undefined }} onClick={() => navigateShorts(1)} />
+        </div>
+    );
+
     return (
         <div ref={containerRef} class={styles.container} style={{
             "top": isMinimized() ? `${minimizedPosition().y}px` : "0px",
@@ -1781,13 +2020,20 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             id: SCOPE_ID,
             initialMode: 'off',
             // The player registers for focus, not the element around it.
-            defaultFocus: () => videoPlayer
+            defaultFocus: () => videoPlayer,
+            onBack: () => {
+                if (!isShortsView$() || video?.state() !== VideoState.Maximized || !shortsCommentsVisible$()) {
+                    return false;
+                }
+                setShortsCommentsVisible(false);
+                return true;
+            }
         }}>
-            <Show when={video?.state() === VideoState.Maximized && video?.desiredMode() === VideoMode.Standard}>
+            <Show when={video?.state() === VideoState.Maximized && desiredMode$() === VideoMode.Standard}>
                 <SideBar alwaysMinimized={true} onNavigate={() => minimize()}></SideBar>
             </Show>
             <ScrollContainer ref={scrollContainerRef} scrollToTopButton={true} scrollStyle={{ 
-                "overflow-y": isMinimized() ? "hidden" : "scroll", 
+                "overflow-y": isMinimized() || isShortsView$() ? "hidden" : "scroll", 
                 width: scrollContainerWidth()
             }}>
                 <Show when={video?.state() !== VideoState.Minimized && mode() !== VideoMode.Theatre}>
@@ -1840,7 +2086,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     maximumHeight={minimumMaximumHeight().maximum}
                     heightChanged={(newHeight) => setCurrentPlayerHeight(newHeight)}
                     sticky={mode() === VideoMode.Theatre && theatrePinned() || isMinimized()}>
-                    <div style="height: 100%;" ref={videoContainer}>
+                    <div style="height: 100%;" classList={{ [styles.shortsLayout]: isShortsView$() }} ref={videoContainer} onWheel={handleShortsWheel}>
                         <VideoPlayerView ref={setVideoPlayerContainerRef}
                             video={videoLoaded$()}
                             chapters={!isMinimized() && videoLoadedIsValid$() && videoChapters$.state === "ready" ? videoChapters$() : undefined}
@@ -1937,6 +2183,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                     }
                                 }
                             })}
+                            onVerticalNavigation={isShortsView$() ? navigateShorts : undefined}
                             onIncreasePlaybackSpeed={() => setPlaybackSpeed(Math.min(2.25, playbackSpeed$() + 0.25))}
                             onDecreasePlaybackSpeed={() => setPlaybackSpeed(Math.max(0.25, playbackSpeed$() - 0.25))}
                             onOpenSearch={() => {
@@ -1952,15 +2199,15 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             onVerifyToggle={verifyToggle}
                             buttons={
                                 <>
-                                    <Show when={!isMinimized() && mode() === VideoMode.Theatre && focus.lastInputSource() === "pointer"}>
+                                    <Show when={!isMinimized() && !video?.shorts() && mode() === VideoMode.Theatre && focus.lastInputSource() === "pointer"}>
                                         <img src={video?.theatrePinned() ? pinned_fill : pinned} class={styles.pinned} alt="pin theatre" onClick={() => video?.actions?.setTheatrePinned(!video?.theatrePinned())} onDblClick={(e) => e.stopPropagation()} />
                                     </Show>
-                                    <Show when={!shouldShowQueue()}>
+                                    <Show when={!shouldShowQueue() && !video?.shorts()}>
                                         <img src={video?.repeat() ? loop_active : loop_inactive} class={styles.loop} alt="loop" onClick={() => video?.actions?.setRepeat(!video?.repeat())} onDblClick={(e) => e.stopPropagation()} />
                                     </Show>
                                 </>
                             }
-                            handleTheatre={() => {
+                            handleTheatre={video?.shorts() ? undefined : () => {
                                 if (mode() === VideoMode.Standard) {
                                     video?.actions?.setDesiredMode(VideoMode.Theatre);
                                 } else {
@@ -1983,10 +2230,15 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             }}
                             leftButtonContainerStyle={isMinimized() ? {
                                 "width": "calc(100% - 48px)"
+                            } : isShortsWindowed$() ? {
+                                "width": "calc(100% - 156px)"
                             } : {}}
                             rightButtonContainerStyle={{
-                                "display": (isMinimized() ? "none" : undefined)
+                                "display": (isMinimized() ? "none" : undefined),
+                                "width": isShortsWindowed$() ? "96px" : undefined
                             }}
+                            compactControls={isShortsWindowed$()}
+                            hideCutOffTime={isMinimized() && !!video?.shorts()}
                             style={{
                                 ... (mode() === VideoMode.Standard) ? {
                                     width: standardDimensions().width + "px",
@@ -1996,8 +2248,16 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                     "border-radius": "10px",
                                     "overflow": "hidden"
                                 } : {},
+                                ... isShortsView$() && video?.state() !== VideoState.Fullscreen ? {
+                                    width: shortsPlayerWidth$() + "px",
+                                    "grid-column": 2,
+                                    "grid-row": 1,
+                                    "border-radius": "10px",
+                                    "overflow": "hidden"
+                                } : {},
                                 //transition: "width 0.15s ease, height 0.15s ease, margin-left 0.15s ease, margin-right 0.15s ease, border-radius 0.15s ease"
                             }}
+                            videoOverlay={<div ref={shortsSlidesRef} class={styles.shortsSlides} style={{ display: isCasting$() ? "none" : undefined }}></div>}
                             loaderUI={
                                 <>
                                     <img src={ic_minimize} class={styles.minimize} alt="minimize" onClick={onMinimize} style={{ transform: isMinimized() ? "rotate(-180deg)" : undefined }} />
@@ -2012,6 +2272,12 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                         >
                             <img src={ic_minimize} class={styles.minimize} alt="minimize" onClick={onMinimize} style={{ transform: isMinimized() ? "rotate(-180deg)" : undefined }} onDblClick={(e) => e.stopPropagation()} />
                             <img src={ic_close} class={styles.close} alt="close" onClick={onClose} onDblClick={(e) => e.stopPropagation()} />
+                            <Show when={isShortsView$()}>
+                                <img src={shortEndIcon$()} class={styles.shortsLoop} alt={shortEndText$()} title={shortEndText$()} onClick={(e) => {
+                                    changeShortEnd();
+                                    e.stopPropagation();
+                                }} onDblClick={(e) => e.stopPropagation()} />
+                            </Show>
                             <Show when={isMinimized()}>
                                 <DragArea class={styles.draggable} onDrag={handleDrag} onIsDraggingChanged={handleIsDraggingChanged} />
                                 <ResizeHandle class={styles.resizable} onResize={handleResizeHandleDrag} onIsResizingChanged={handleIsDraggingChanged} />
@@ -2024,9 +2290,17 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                     onHide={onHideSettings} />
                             </Show>
                         </VideoPlayerView>
+                        <Show when={isShortsView$()}>
+                            <Show when={currentVideo$()} fallback={
+                                <div class={styles.shortsPanel}>Loading Shorts...</div>
+                            }>
+                                {renderShortsNavigation()}
+                                {renderShortsPanel()}
+                            </Show>
+                        </Show>
                     </div>
                 </StickyShrinkOnScrollContainer>
-                <div style={{
+                <Show when={!video?.shorts()}><div style={{
                     "padding-bottom": "10px",
                     display: "flex",
                     "justify-content": "center"
@@ -2239,23 +2513,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                                 removedItems={commentsPager$()?.removedItemsEvent}
                                                 items={commentsPager$()?.data}
                                                 builder={(_, item) => {
-                                                    const onRepliesClicked = async () => {
-                                                        const parent = item();
-                                                        if (!parent) {
-                                                            return;
-                                                        }
-                                                        if (parent.object.replyCount <= 0) {
-                                                            return;
-                                                        }
-                                                        console.log("show replies for", parent);
-
-                                                        batch(async () => {
-                                                            setRepliesParents([ parent.object ]);
-                                                            setRepliesVisible(true);
-                                                        });
-
-                                                        setRepliesPager(await DetailsBackend.repliesPager(parent.refID ?? ""));
-                                                    };
+                                                    const onRepliesClicked = () => showReplies(item());
 
                                                     return (
                                                         <CommentView
@@ -2361,7 +2619,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             </div>
                         </Show>
                     </div>
-                </div>
+                </div></Show>
             </ScrollContainer>
             <Show when={repliesVisible$()}>
                 <div style={{
@@ -2464,7 +2722,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     </Show>
                 </div>
             </Show>
-            <Show when={video?.state() === VideoState.Maximized && video?.desiredMode() === VideoMode.Theatre}>
+            <Show when={video?.state() === VideoState.Maximized && desiredMode$() === VideoMode.Theatre}>
                 <div style={{ "position": "absolute", "left": "0px", "top": "0px", "z-index": 2, "width": sideBarHidden$() ? "10px" : undefined, "cursor": sideBarAutoHidden$() && sideBarHidden$() ? "none" : undefined }} onMouseMove={handleSideBarMove} onMouseLeave={handleSideBarMouseLeave}>
                     <SideBar alwaysMinimized={true} onNavigate={() => minimize()} style={{ "transition": "transform 0.3s ease-in-out" }} classList={{ [styles.sideBarHidden]: sideBarHidden$() }} onMoreOpened={() => setSideBarHidden(true)}></SideBar>
                 </div>

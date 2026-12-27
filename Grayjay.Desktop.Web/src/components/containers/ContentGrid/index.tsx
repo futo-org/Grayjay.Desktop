@@ -66,6 +66,16 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
         );
     }
 
+    function openMedia(item: IPlatformVideo, videoState?: VideoState) {
+        if (!(item.backendUrl ?? item.url))
+            return;
+
+        if (item.metadata?.isShort)
+            video?.actions.openShort(item);
+        else
+            video?.actions.openVideo(item, undefined, videoState);
+    }
+
     let isLoading = false;
     let loadNextPageWhenFinishedLoading = false;
     let dataFiltered0Counter = 0;
@@ -306,21 +316,13 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                                         groupType: 'grid',
                                         groupIndices: [row(), col()],
                                         groupEscapeTo: { left: ['sidebar'] },
-                                        onPress: () => {
-                                            const url = item().backendUrl ?? item().url;
-                                            if (url)
-                                                video?.actions.openVideo(item() as IPlatformVideo, undefined, VideoState.Fullscreen);
-                                        },
+                                        onPress: () => openMedia(item() as IPlatformVideo, VideoState.Fullscreen),
                                         onOptions: (e, inputSource) => {
                                             onSettingsClicked(e, item(), inputSource);
                                         },
                                         onBack: () => onBackContentGrid()
                                     } as FocusableOptions : undefined}
-                                    onClick={() => {
-                                        const url = item().backendUrl ?? item().url;
-                                        if (url)
-                                            video?.actions.openVideo(item() as IPlatformVideo);
-                                        }} />
+                                    onClick={() => openMedia(item() as IPlatformVideo)} />
                             </Show>
                             <Show when={item()?.contentType == ContentType.POST}>
                                 <PostThumbnailView post={item() as IPlatformPost}

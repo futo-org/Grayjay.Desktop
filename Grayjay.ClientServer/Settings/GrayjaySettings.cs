@@ -225,6 +225,15 @@ namespace Grayjay.ClientServer.Settings
             //public bool HideBrokenLivechats { get; set; } = true;
         }
 
+        [SettingsField("Shorts", "group", "Configure how Shorts are played", 6)]
+        public ShortsSettings Shorts { get; set; } = new ShortsSettings();
+        public class ShortsSettings
+        {
+            [SettingsField("When a Short Ends", SettingsField.DROPDOWN, "", 3)]
+            [SettingsDropdownOptions("Loop", "Play next", "Stop")]
+            public int WhenShortEnds { get; set; } = 0;
+        }
+
         /*
         [SettingsField("", "group", "", 6)]
         public CommentSettings Comments { get; set; } = new CommentSettings();

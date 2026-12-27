@@ -32,8 +32,8 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
     return (props.video?.thumbnails?.sources?.length ?? 0 > 0) ? props.video?.thumbnails.sources[Math.max(0, props.video.thumbnails.sources.length - 1)] : null;
   })
   var progress$ = createMemo(()=>{
-    let videoAny = props.video as any;
-    return (videoAny?.metadata?.position && props.video?.duration && props.video.duration > 0) ? (videoAny?.metadata?.position / props.video!.duration) : 0;
+    const position = props.video?.metadata?.position;
+    return (position && props.video?.duration && props.video.duration > 0) ? (position / props.video.duration) : 0;
   })
   
   const navigate = useNavigate();
@@ -69,6 +69,7 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
   return (
     <div class={styles.container} style={props.style} use:focusable={props.focusableOpts}>
         <div class={styles.videoThumbnail} 
+          classList={{[styles.fitImage]: props.video?.metadata?.isShort && !props.imageStyle}}
           style={{... props.imageStyle}} 
           draggable={true}
           onDragStart={startDrag}

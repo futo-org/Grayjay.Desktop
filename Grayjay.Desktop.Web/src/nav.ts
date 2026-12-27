@@ -44,6 +44,7 @@ export interface ScopeOptions {
     id?: ScopeId;
     initialMode?: ScopeMode; // defaults to 'on'
     defaultFocus?: () => HTMLElement | undefined;
+    onBack?: () => boolean | undefined; // Used when the focused element doesn't handle back
 }
 
 export function isVisible(el: Element): boolean {
