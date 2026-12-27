@@ -32,10 +32,12 @@ namespace Grayjay.ClientServer.Pooling
 
             Logger.Info<PlatformClientPool>($"Pool for {_parent.Config.Name} was started");
 
-            parentClient.OnStopped += (plugin) =>
+            void OnParentStopped(GrayjayPlugin plugin)
             {
                 if (parentClient == plugin)
                 {
+                    // The client gets a new pool when it restarts.
+                    parentClient.OnStopped -= OnParentStopped;
                     GrayjayPlugin[] clients;
                     lock (_pool)
                     {
@@ -46,7 +48,8 @@ namespace Grayjay.ClientServer.Pooling
                     foreach (var client in clients)
                         client.Disable();
                 }
-            };
+            }
+            parentClient.OnStopped += OnParentStopped;
         }
 
         public GrayjayPlugin GetClient(int capacity)

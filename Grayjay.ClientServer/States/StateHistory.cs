@@ -43,6 +43,11 @@ namespace Grayjay.ClientServer.States
         {
             return GetHistoryIndex(url)?.Position ?? 0;
         }
+        public static long GetHistoryDuration(string url)
+        {
+            var index = GetHistoryIndex(url);
+            return index != null ? _history.Get(index.ID)?.Object?.Video?.Duration ?? 0 : 0;
+        }
 
         public static bool IsHistoryWatched(string url, long duration)
         {
@@ -178,6 +183,16 @@ namespace Grayjay.ClientServer.States
             return result;
         }
 
+        public static bool IsShortWatched(long playedMs, long duration)
+            => playedMs >= (duration > 0 ? Math.Min(3000, duration * 700) : 3000);
+
+        public static DBHistoryIndex GetHistoryByShort(PlatformVideo video)
+        {
+            video.AddMetadata("isShort", true);
+            var history = GetHistoryByVideo(video, true);
+            history?.Object.Video.AddMetadata("isShort", true);
+            return history;
+        }
 
         public static void RemoveHistory(string url)
         {
@@ -201,9 +216,17 @@ namespace Grayjay.ClientServer.States
         public static PlatformVideo AddVideoMetadata(PlatformVideo video)
         {
             long watched = StateHistory.GetHistoryPosition(video.Url);
-            return video
-                .AddMetadata("position", watched)
-                .AddMetadata("watched", StateHistory.IsHistoryWatchedPercentage(watched, video.Duration));
+            // Some feeds, like YouTube's RSS, have no duration, which the progress needs.
+            if (watched > 0 && video.Duration <= 0 && !video.IsLive)
+                video.Duration = GetHistoryDuration(video.Url);
+            StatePlatform.AddShortMetadata(video);
+            // Replaced instead of changed, because the video can be getting saved to the cache.
+            video.Metadata = new Dictionary<string, object>(video.Metadata)
+            {
+                ["position"] = watched,
+                ["watched"] = StateHistory.IsHistoryWatchedPercentage(watched, video.Duration)
+            };
+            return video;
         }
 
 

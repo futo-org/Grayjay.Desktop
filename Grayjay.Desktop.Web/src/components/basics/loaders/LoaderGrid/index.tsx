@@ -5,7 +5,8 @@ import { PlaceholderPager } from "../../../../backend/models/pagers/PlaceholderP
 import ScrollContainer from "../../../containers/ScrollContainer";
 
 export interface SkeletonProps {
-    itemCount?: number
+    itemCount?: number,
+    shortsLayout?: { minimumItemsPerRow: number, maximumItemsPerRow: number }
 };
 
 const LoaderGrid: Component<SkeletonProps> = (props) => {
@@ -20,7 +21,7 @@ const LoaderGrid: Component<SkeletonProps> = (props) => {
     return (
         <div class={styles.loaderGrid}>
             <ScrollContainer ref={scrollContainerRef}>
-                <ContentGrid pager={pager} outerContainerRef={scrollContainerRef} />
+                <ContentGrid pager={pager} outerContainerRef={scrollContainerRef} shortsLayout={props.shortsLayout} />
             </ScrollContainer>
         </div>
     );

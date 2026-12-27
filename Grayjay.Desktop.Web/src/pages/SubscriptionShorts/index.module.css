@@ -1,0 +1,14 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+}
+
+.title {
+    margin: 8px 34px 12px 34px;
+    color: #FFF;
+    font-family: Inter;
+    font-size: 24px;
+    font-weight: 600;
+}

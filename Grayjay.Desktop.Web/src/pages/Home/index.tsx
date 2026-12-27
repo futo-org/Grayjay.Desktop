@@ -1,4 +1,4 @@
-import { createResource, type Component, Show, onMount } from 'solid-js';
+import { createMemo, createRenderEffect, createResource, type Component, Show, onMount } from 'solid-js';
 
 import styles from './index.module.css';
 import { HomeBackend } from '../../backend/HomeBackend';
@@ -17,6 +17,10 @@ import EmptyContentView from '../../components/EmptyContentView';
 import { focusable } from '../../focusable'; void focusable;
 import LiveChatWindow from '../../components/LiveChatWindow';
 import UIOverlay from '../../state/UIOverlay';
+import ShortsShelf from '../../components/ShortsShelf';
+import { DerivedPager } from '../../backend/models/pagers/DerivedPager';
+import { IPlatformContent } from '../../backend/models/content/IPlatformContent';
+import { isShort, ShortsLayout } from '../../shorts';
 
 const HomePage: Component = () => {
   const homePager = StateGlobal.home$;
@@ -24,13 +28,31 @@ const HomePage: Component = () => {
   const nav = useNavigate();
   
   //createResource(async () => await HomeBackend.homePagerLazy());
-  const lastHomeMillis = Math.abs(StateGlobal.lastHomeTime$()?.diffNow().toMillis());
-  if((lastHomeMillis ?? 0) > 2 * 60 * 1000) {
-    StateGlobal.reloadHome();
-  }
+  createRenderEffect(() => {
+    const lastHomeMillis = Math.abs(StateGlobal.lastHomeTime$()?.diffNow().toMillis() ?? 0);
+    if(lastHomeMillis > 2 * 60 * 1000)
+      StateGlobal.reloadHome();
+  });
   console.log("Home page with resource: ", homePager());
   console.log("Home page with resource state: ", homePager.state);
   
+  const isMixed$ = createMemo(() => StateGlobal.settings$()?.object?.shorts?.homeLayout === ShortsLayout.Mixed);
+  const gridPager$ = createMemo(() => {
+    const pager = homePager();
+    const isMixed = isMixed$();
+    pager?.setFilter(item => isMixed || !isShort(item));
+    return pager;
+  });
+  const shortsPager$ = createMemo(() => {
+    const pager = homePager();
+    return pager && !isMixed$() ? new DerivedPager<IPlatformContent>({
+      sources: [pager],
+      getItems: () => pager.data.filter(isShort),
+      hasMore: () => pager.hasMore,
+      loadMore: async () => pager.hasMore && await pager.nextPage()
+    }) : undefined;
+  });
+
   let scrollContainerRef: HTMLDivElement | undefined;
   return (
     <div class={styles.container}>
@@ -57,7 +79,10 @@ const HomePage: Component = () => {
         <Show when={homePager.state == 'ready'}>
           <Show when={homePager() && homePager()!.data.length > 0}>
             <ScrollContainer ref={scrollContainerRef}>
-              <ContentGrid pager={homePager()} outerContainerRef={scrollContainerRef} openChannelButton={true} />
+              <Show when={shortsPager$()?.length$()}>
+                <ShortsShelf pager={shortsPager$()} outerContainerRef={scrollContainerRef} />
+              </Show>
+              <ContentGrid pager={gridPager$()} outerContainerRef={scrollContainerRef} openChannelButton={true} />
             </ScrollContainer>
           </Show>
           <Show when={homePager() && homePager()!.data.length == 0}>

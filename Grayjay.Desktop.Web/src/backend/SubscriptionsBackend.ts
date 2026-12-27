@@ -106,6 +106,19 @@ export abstract class SubscriptionsBackend {
         return Pager.fromMethods<IPlatformContent>(()=>this.subscriptionsCacheLoad(), this.subscriptionsCacheNextPage);
     }
 
+    static async canGetSubscriptionShorts(): Promise<boolean> {
+        return await Backend.GET("/subscriptions/CanGetSubscriptionShorts") as boolean;
+    }
+    static async subscriptionShortsPager(groupId?: string, channelUrl?: string, updated: boolean = false): Promise<Pager<IPlatformContent>> {
+        let offset = 0;
+        const load = async (updated: boolean) => {
+            const result = await Backend.GET(`/subscriptions/SubscriptionShortsLoad?offset=${offset}&groupId=${encodeURIComponent(groupId ?? "")}&channelUrl=${encodeURIComponent(channelUrl ?? "")}&updated=${updated}`) as PagerResult<IPlatformContent>;
+            offset += result.results.length;
+            return result;
+        };
+        return Pager.fromMethods<IPlatformContent>(() => load(updated), () => load(false));
+    }
+
     static async isSubscribed(url: string): Promise<boolean> {
         return await Backend.GET("/subscriptions/IsSubscribed?url=" + encodeURIComponent(url));
     }

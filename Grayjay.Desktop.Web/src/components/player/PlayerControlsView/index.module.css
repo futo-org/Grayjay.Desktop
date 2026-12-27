@@ -376,6 +376,38 @@
     gap: 24px;
 }
 
+.volumeSlider {
+    position: relative;
+    height: 24px;
+    width: 92px;
+    flex-shrink: 0;
+}
+
+.compact .leftButtonContainer, .compact .buttonContainer {
+    gap: 12px;
+}
+
+.compact .volumeSlider {
+    margin-left: -12px;
+}
+
+.compact .volumeSlider:not(.volume:hover + .volumeSlider, :hover) {
+    width: 0;
+    overflow: hidden;
+}
+
+.compact .positionContainer, .hideCutOffTime .positionContainer {
+    height: 24px;
+    line-height: 24px;
+    flex-wrap: wrap;
+    overflow: hidden;
+}
+
+.hideCutOffTime .positionContainer::before {
+    content: "";
+    height: 24px;
+}
+
 .pauseArea {
     position: absolute;
     top:70px;

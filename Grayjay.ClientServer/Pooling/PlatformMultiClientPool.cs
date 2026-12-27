@@ -22,25 +22,22 @@ namespace Grayjay.ClientServer.Pooling
             if (_isFake)
                 return parentClient;
 
-            var pool = (_clientPools.ContainsKey(parentClient)) ? _clientPools[parentClient] : new PlatformClientPool(parentClient, _name);
-
+            PlatformClientPool pool;
             lock (_clientPools)
             {
-                if (!_clientPools.ContainsKey(parentClient))
+                if (!_clientPools.TryGetValue(parentClient, out pool))
                 {
-                    _clientPools[parentClient] = pool;
+                    pool = _clientPools[parentClient] = new PlatformClientPool(parentClient, _name);
 
                     pool.OnDead += (_, poolToRemove) =>
                     {
                         lock (_clientPools)
                         {
-                            if (_clientPools[parentClient] == poolToRemove)
+                            if (_clientPools.TryGetValue(parentClient, out var current) && current == poolToRemove)
                                 _clientPools.Remove(parentClient);
                         }
                     };
                 }
-
-                pool = _clientPools[parentClient];
             }
 
             return pool.GetClient(capacity > 0 ? Math.Min(capacity, _maxCap) : _maxCap);

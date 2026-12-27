@@ -1,0 +1,25 @@
+.shelf {
+    position: relative;
+}
+
+.header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin: 8px 34px 4px 34px;
+}
+
+.title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #FFF;
+    font-family: Inter;
+    font-size: 20px;
+    font-weight: 600;
+}
+.title img {
+    width: 24px;
+    height: 24px;
+}

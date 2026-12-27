@@ -17,6 +17,8 @@ export interface VirtualGridProps {
     style?: JSX.CSSProperties;
     elementStyle?: JSX.CSSProperties;
     maximumRowsVisible?: number;
+    minimumItemsPerRow?: number;
+    maximumItemsPerRow?: number;
     addedItems?: Event1<{startIndex: number, endIndex: number}>;
     modifiedItems?: Event1<{startIndex: number, endIndex: number}>;
     removedItems?: Event1<{startIndex: number, endIndex: number}>;
@@ -50,7 +52,7 @@ const VirtualGrid: Component<VirtualGridProps> = (props) => {
         const overscan = props.overscan ?? 1;
         const boundingRect = props.outerContainerRef.getBoundingClientRect();
         const containerWidth = boundingRect.width - 40;
-        const itemsPerRow = Math.max(1, Math.floor(containerWidth / props.itemWidth));
+        const itemsPerRow = Math.min(props.maximumItemsPerRow ?? Infinity, Math.max(props.minimumItemsPerRow ?? 1, Math.floor(containerWidth / props.itemWidth)));
         const itemWidth = props.autosizeWidth === true ? containerWidth / itemsPerRow : props.itemWidth;
         const itemHeight = props.calculateHeight ? props.calculateHeight(itemWidth) : props.itemHeight ?? itemWidth;
         const rowsInView = Math.ceil(boundingRect.height / itemHeight);

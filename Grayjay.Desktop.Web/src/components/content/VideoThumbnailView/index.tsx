@@ -32,14 +32,14 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
     return (props.video?.thumbnails?.sources?.length ?? 0 > 0) ? props.video?.thumbnails.sources[Math.max(0, props.video.thumbnails.sources.length - 1)] : null;
   })
   var progress$ = createMemo(()=>{
-    let videoAny = props.video as any;
-    return (videoAny?.metadata?.position && props.video?.duration && props.video.duration > 0) ? (videoAny?.metadata?.position / props.video!.duration) : 0;
+    const position = props.video?.metadata?.position;
+    return (position && props.video?.duration && props.video.duration > 0) ? (position / props.video.duration) : 0;
   })
   
   const navigate = useNavigate();
   function onClickAuthor() {
       const author = props.video?.author;
-      if(author)
+      if(author?.url)
         navigate("/web/channel?url=" + encodeURIComponent(author.url), { state: { author } });
   }
 
@@ -69,6 +69,7 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
   return (
     <div class={styles.container} style={props.style} use:focusable={props.focusableOpts}>
         <div class={styles.videoThumbnail} 
+          classList={{[styles.fitImage]: props.video?.metadata?.isShort && !props.imageStyle}}
           style={{... props.imageStyle}} 
           draggable={true}
           onDragStart={startDrag}
@@ -102,9 +103,11 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
             <div class={styles.authorColumn} style={{
               "margin-left": showAuthorThumbnail$() ? "8px" : undefined
             }}>
-                <div class={styles.authorName} onClick={onClickAuthor}>{props.video?.author?.name ?? "Unknown"}</div>
+                <Show when={props.video?.author?.name}>
+                    <div class={styles.authorName} onClick={onClickAuthor}>{props.video?.author?.name}</div>
+                </Show>
                 <Show when={props.video}>
-                    <div class={styles.metadata}><Show when={(props.video?.viewCount ?? 0) > 0}>{toHumanNumber(props.video?.viewCount)} views • </Show>{toHumanNowDiffString(props.video?.dateTime)}</div>
+                    <div class={styles.metadata}><Show when={(props.video?.viewCount ?? 0) > 0}>{toHumanNumber(props.video?.viewCount)} views{toHumanNowDiffString(props.video?.dateTime) ? " • " : ""}</Show>{toHumanNowDiffString(props.video?.dateTime)}</div>
                 </Show>
             </div>
             

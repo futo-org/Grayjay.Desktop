@@ -54,6 +54,8 @@ namespace Grayjay.ClientServer.Controllers
             public VideoLocal VideoLocal { get; set; }
             public Subscription VideoSubscription { get; set; }
             public DBHistoryIndex VideoHistoryIndex { get; set; }
+            // Shorts are saved to the history once they are watched, instead of when they load.
+            public bool IsShort { get; set; }
             public PlaybackTracker? VideoPlaybackTracker { get; set; }
 
             private long _latestVideoRequestId = 0;
@@ -463,6 +465,7 @@ namespace Grayjay.ClientServer.Controllers
 
             public long _lastWatchPosition = 0;
             public DateTime _lastWatchPositionChange = DateTime.MinValue;
+            public long _shortPlayedMs = 0;
             public LiveChatManager? LiveChatManager { get; set; }
             private object _cachedDashLockObject = new object();
             private long _cachedDashGeneration = 0;
@@ -623,7 +626,7 @@ namespace Grayjay.ClientServer.Controllers
             state.ClearDashManifestLocations();
             state.ClearDashSourceSessions();
             state.VideoSubscription = StateSubscriptions.GetSubscription(video?.Author?.Url ?? videoLocal?.Author?.Url);
-            state.VideoHistoryIndex = video != null ? StateHistory.GetHistoryByVideo(video, true) : null;
+            state.VideoHistoryIndex = video != null && !state.IsShort ? StateHistory.GetHistoryByVideo(video, true) : null;
             state._lastWatchPositionChange = DateTime.MinValue;
             state._lastWatchPosition = 0;
 
@@ -795,7 +798,7 @@ namespace Grayjay.ClientServer.Controllers
         }
 
         [HttpGet]
-        public VideoLoadResult VideoLoad(string url, long requestId, bool freshClient = false)
+        public VideoLoadResult VideoLoad(string url, long requestId, bool freshClient = false, bool isShort = false)
         {
             var state = this.State().DetailsState;
             if (!state.TryBeginVideoLoad(requestId, out var previousTracker))
@@ -803,6 +806,7 @@ namespace Grayjay.ClientServer.Controllers
                 Logger.i(nameof(DetailsController), "Skipping a superseded video load: " + url);
                 return VideoLoadResult.CreateSuperseded();
             }
+            state.IsShort = isShort;
             DetailsState.ConcludePlaybackTracker(previousTracker, "next video load");
             return LoadVideo(url, requestId, freshClient);
         }
@@ -3270,7 +3274,7 @@ namespace Grayjay.ClientServer.Controllers
             var state = this.State().DetailsState;
             if (url == null)
                 return false;
-            if (url == state.VideoLoaded?.Url && state.VideoHistoryIndex.Url == url)
+            if (url == state.VideoLoaded?.Url && (state.VideoHistoryIndex == null || state.VideoHistoryIndex.Url == url))
             {
                 state.LiveChatManager?.SetVideoPosition(position);
                 try
@@ -3285,17 +3289,36 @@ namespace Grayjay.ClientServer.Controllers
 
                 var video = state.VideoLoaded;
                 var history = state.VideoHistoryIndex;
+                if (history == null && !state.IsShort)
+                    return false;
                 if(state._lastWatchPositionChange == DateTime.MinValue)
                 {
                     state._lastWatchPosition = position;
                     state._lastWatchPositionChange = DateTime.Now;
+                    // The first report comes about a second after the start.
+                    state._shortPlayedMs = Math.Min(position, 1000);
                     return false;
                 }
-                if (DateTime.Now.Subtract(state._lastWatchPositionChange) > TimeSpan.FromSeconds(1))
+                var elapsed = DateTime.Now.Subtract(state._lastWatchPositionChange);
+                if (elapsed > TimeSpan.FromSeconds(1))
                 {
                     long delta = Math.Max(0, position - state._lastWatchPosition);
                     state._lastWatchPosition = position;
                     state._lastWatchPositionChange = DateTime.Now;
+
+                    if (history == null)
+                    {
+                        // Seeking ahead doesn't count as watching.
+                        state._shortPlayedMs += Math.Min(delta, (long)elapsed.TotalMilliseconds);
+                        if (!StateHistory.IsShortWatched(state._shortPlayedMs, video.Duration))
+                            return false;
+                        history = state.VideoHistoryIndex = StateHistory.GetHistoryByShort(video);
+                        if (history == null)
+                            return false;
+                    }
+                    // Shorts loop, so keep the furthest position.
+                    if (state.IsShort)
+                        position = Math.Max(position, history.Position * 1000);
 
                     Logger.v(nameof(DetailsController), $"Progress {url} - {position} - {delta} (PlaybackTracker: " + (state.VideoPlaybackTracker != null).ToString() + ")");
 

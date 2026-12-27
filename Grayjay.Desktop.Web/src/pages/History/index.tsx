@@ -287,6 +287,10 @@ const HistoryPage: Component = () => {
                   const openVideo = (fullscreen?: boolean) => {
                     const hv = historyVideo();
                     if (!hv) return;
+                    if (hv.video.metadata?.isShort) {
+                      video?.actions.openShort(hv.video);
+                      return;
+                    }
                     video?.actions.openVideo(hv.video, (hv.position > 10000) ? Duration.fromMillis(hv.position) : Duration.fromMillis(hv.position * 1000), fullscreen === true ? VideoState.Fullscreen : undefined);
                   };
 
@@ -312,7 +316,7 @@ const HistoryPage: Component = () => {
                     }
                   }}>
                     <div style="height: 82px; width: 150px; position: relative; border-radius: 4.374px; overflow: hidden; cursor: pointer; flex-shrink: 0; padding: 1px;" onClick={() => openVideo()}>
-                      <img src={bestThumbnail()?.url} style={{"height": "100%", "width": "100%", "object-fit": "cover"}} referrerPolicy='no-referrer' />
+                      <img src={bestThumbnail()?.url} style={{"height": "100%", "width": "100%", "object-fit": historyVideo()?.video?.metadata?.isShort ? "contain" : "cover"}} referrerPolicy='no-referrer' />
                       <div style={{
                         "position": "absolute",
                         "bottom": "0px",

@@ -8,6 +8,7 @@ import grayjay from '../../../assets/grayjay.svg';
 
 import home from '../../../assets/icons/icon_nav_home.svg';
 import subscriptions from '../../../assets/icons/icon_nav_subscriptions.svg';
+import shorts from '../../../assets/icons/icon_nav_shorts.svg';
 import playlists from '../../../assets/icons/icon_nav_playlists.svg';
 import creators from '../../../assets/icons/icon_nav_creators.svg';
 import ic_sidebarOpen from '../../../assets/icons/sidebar-open.svg';
@@ -131,7 +132,8 @@ const SideBar: Component<SideBarProps> = (props: SideBarProps) => {
   };
   
   const homeBtn: ButtonItem = { icon: home, name: 'Home', path: '/web/home', getSelected: createMemo(() => location.pathname === '/web/home' || location.pathname === '/web/index.html'), autoPressOnFocus: false };
-  const subscriptionsBtn: ButtonItem = { icon: subscriptions, name: 'Subscriptions', path: '/web/subscriptions', getSelected: createMemo(() => location.pathname === '/web/subscriptions'), autoPressOnFocus: false };
+  const subscriptionsBtn: ButtonItem = { icon: subscriptions, name: 'Subscriptions', path: '/web/subscriptions', getSelected: createMemo(() => location.pathname === '/web/subscriptions' || location.pathname === '/web/subscriptions/shorts'), autoPressOnFocus: false };
+  const shortsBtn: ButtonItem = { icon: shorts, name: 'Shorts', action: () => video?.actions.openShortsFeed(), getSelected: createMemo(() => false) };
   const creatorsBtn: ButtonItem = { icon: creators, name: 'Creators', path: '/web/creators', getSelected: createMemo(() => location.pathname === '/web/creators'), autoPressOnFocus: false };
   const playlistsBtn: ButtonItem = { icon: playlists, name: 'Playlists', path: '/web/playlists', getSelected: createMemo(() => location.pathname === '/web/playlists'), autoPressOnFocus: false };
   const watchLaterBtn: ButtonItem = { icon: iconWatchLater, name: 'Watch Later', path: '/web/watchLater', getSelected: createMemo(() => location.pathname === '/web/watchLater'), autoPressOnFocus: false };
@@ -146,7 +148,8 @@ const SideBar: Component<SideBarProps> = (props: SideBarProps) => {
   const developerBtn: ButtonItem = { icon: iconLink, name: 'Developer', path: '/Developer/Index', getSelected: createMemo(() => location.pathname === '/Developer/Index'), onRightClick: () => LocalBackend.open(`http://${window.location.host}/Developer/Index`) };
   
   const topButtons$ = createMemo(() => {
-    let list: ButtonItem[] = [homeBtn, subscriptionsBtn, creatorsBtn, playlistsBtn];
+    const hasShorts = StateGlobal.sourceStates$()?.some(x => x.hasShortsFeed);
+    let list: ButtonItem[] = [homeBtn, subscriptionsBtn, ... hasShorts ? [shortsBtn] : [], creatorsBtn, playlistsBtn];
   
     if (video?.watchLater()?.length) {
       list.push(watchLaterBtn);

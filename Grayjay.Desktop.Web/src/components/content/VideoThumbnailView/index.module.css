@@ -31,6 +31,12 @@
     object-fit: cover;
     border-radius: 6px;
 }
+.videoThumbnail.fitImage {
+    background-color: #1B1B1B;
+}
+.videoThumbnail.fitImage .image {
+    object-fit: contain;
+}
 .container:hover .videoThumbnail {
     transform: scale(1.05);
 }

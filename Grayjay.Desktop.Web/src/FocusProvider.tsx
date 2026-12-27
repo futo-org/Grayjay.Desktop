@@ -1268,6 +1268,10 @@ export function FocusProvider(props: { children: JSX.Element }) {
 
 
     function back(): boolean {
+        if (index.scopes.get(topTrap() ?? "")?.opts.onBack?.() === true) {
+            return true;
+        }
+
         const state = video?.state();
         console.log("back", {state, history, location, pathname: location.pathname});
         if (state === VideoState.Fullscreen) {

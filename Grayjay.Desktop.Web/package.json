@@ -6,7 +6,8 @@
     "start": "vite",
     "dev": "vite",
     "build": "vite build",
-    "serve": "vite preview"
+    "serve": "vite preview",
+    "test": "node --conditions=browser --test \"src/**/*.test.mjs\""
   },
   "devDependencies": {
     "@types/dompurify": "^3.2.0",

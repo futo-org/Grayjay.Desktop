@@ -512,6 +512,9 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                 {
                     if (item.Author.Thumbnail == null || item.Author.Thumbnail.Length == 0)
                         item.Author.Thumbnail = task.Sub.Channel.Thumbnail;
+                    //Cached items lose the plugin object that has this
+                    if (item is PlatformVideo video)
+                        StatePlatform.AddShortMetadata(video);
                 }
                 StateCache.CacheContents(cacheItems, false);
             }

@@ -76,6 +76,10 @@ function createState() {
         sourcesResource.refetch();
         sourceStatesResource.refetch();
     }, "webGlobal");
+    StateWebsocket.registerHandlerNew("SourceSettingsApplied", (packet)=>{
+        // Makes Home outdated, so that it reloads when it's open, otherwise the next time it opens.
+        setLastHomeTime(DateTime.fromMillis(0));
+    }, "webGlobal");
 
     const getCommonSearchCapabilitiesType = (sourceIds: string[], capabilitiesGetter: (sourceId: string) => IResultCapabilities | undefined): IResultCapabilities | undefined => {
         try {
