@@ -464,6 +464,7 @@ namespace Grayjay.Desktop.POC.Port.States
         }
 
         // Settings that plugins use to choose where their Shorts are shown. Plugins apply the ones for Home and search themselves.
+        public const string SETTING_SHORTS_SUBSCRIPTIONS = "showShortsSubscriptions";
         public const string SETTING_SHORTS_FEED = "showShortsFeed";
 
         /// <summary>

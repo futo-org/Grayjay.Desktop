@@ -233,6 +233,10 @@ namespace Grayjay.ClientServer.Settings
             [SettingsDropdownOptions("Separate section", "Mixed with videos")]
             public int HomeLayout { get; set; } = 0;
 
+            [SettingsField("Subscriptions Layout", SettingsField.DROPDOWN, "", 2)]
+            [SettingsDropdownOptions("Separate section", "Mixed with videos")]
+            public int SubscriptionsLayout { get; set; } = 0;
+
             [SettingsField("When a Short Ends", SettingsField.DROPDOWN, "", 3)]
             [SettingsDropdownOptions("Loop", "Play next", "Stop")]
             public int WhenShortEnds { get; set; } = 0;

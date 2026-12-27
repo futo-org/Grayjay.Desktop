@@ -1,8 +1,10 @@
 using System.Reflection;
 using Grayjay.ClientServer.Pagers;
 using Grayjay.ClientServer.Pooling;
+using Grayjay.ClientServer.Subscriptions;
 using Grayjay.Desktop.POC.Port.States;
 using Grayjay.Engine;
+using Grayjay.Engine.Models.Channel;
 using Grayjay.Engine.Models.Feed;
 using Grayjay.Engine.Pagers;
 
@@ -54,6 +56,42 @@ public class ShortsTests
 
     private const string FailingFeedScript = VideoScript + """
         source.getShorts = () => { throw new ScriptException("Shorts are down"); };
+        """;
+
+    // The random name shows whether a channel was requested again. Channels are named after what they return.
+    private const string PeekScript = VideoScript + """
+        source.isChannelUrl = url => url.startsWith("https://example.com/" + plugin.config.id);
+        source.getPeekChannelTypes = () => Type.Feed.Shorts ? [Type.Feed.Videos, Type.Feed.Mixed, Type.Feed.Shorts] : [Type.Feed.Videos, Type.Feed.Mixed];
+        source.peekChannelContents = (url, type) => {
+            if (type !== Type.Feed.Shorts)
+                throw new ScriptException("Unexpected type " + type);
+            if (url.endsWith("/failing"))
+                throw new ScriptException("Channel is down");
+            if (url.endsWith("/null"))
+                return null;
+            if (url.endsWith("/object"))
+                return {};
+            const offset = url.endsWith("/odd") ? 1 : 0;
+            return [4, 2, 0].map(age => {
+                const video = short(url + "/" + (age + offset));
+                video.name = "" + Math.random();
+                video.datetime = 1766275200 - (age + offset) * 3600;
+                return video;
+            });
+        };
+        """;
+
+    // Peeks like the YouTube plugin before it supported Shorts, but would return something if asked for them.
+    private const string PeekWithoutShortsScript = VideoScript + """
+        source.isChannelUrl = url => url.startsWith("https://example.com/" + plugin.config.id);
+        source.getPeekChannelTypes = () => [Type.Feed.Videos, Type.Feed.Mixed];
+        source.peekChannelContents = (url, type) => [short(url + "/" + type)];
+        """;
+
+    private const string FailingPeekTypesScript = VideoScript + """
+        source.isChannelUrl = url => url.startsWith("https://example.com/" + plugin.config.id);
+        source.getPeekChannelTypes = () => { throw new ScriptException("Types are down"); };
+        source.peekChannelContents = (url, type) => [short(url + "/" + type)];
         """;
 
     // The enabled clients are swapped, so the plugins installed on this machine stay out of the test.
@@ -124,6 +162,31 @@ public class ShortsTests
         SetSetting(enabled.Plugins[1], StatePlatform.SETTING_SHORTS_FEED, false);
         Assert.IsFalse(enabled.Plugins.Any(StatePlatform.HasShortsFeed));
         Assert.AreEqual(0, StatePlatform.GetShorts().GetResults().Length);
+    }
+
+    [TestMethod]
+    [Timeout(30000)]
+    public void SubscriptionShortsOfPluginThatIsTurnedOffAreNotRequested()
+    {
+        using var enabled = new EnabledPlugins(PeekScript);
+        var sub = Subscribe(enabled.Plugins[0]);
+        SetSetting(enabled.Plugins[0], StatePlatform.SETTING_SHORTS_SUBSCRIPTIONS, false);
+
+        Assert.IsFalse(SubscriptionShorts.IsSupported([sub]));
+        Assert.AreEqual(0, SubscriptionShorts.GetShorts([sub], true).Count);
+    }
+
+    [TestMethod]
+    [Timeout(30000)]
+    public void SubscriptionShortsComeFromTheChannelWhenThePluginCannotPeek()
+    {
+        using var enabled = new EnabledPlugins(ChannelScript);
+        var sub = Subscribe(enabled.Plugins[0]);
+
+        var shorts = SubscriptionShorts.GetShorts([sub], false).Single();
+
+        Assert.AreEqual(sub.Channel.Url + "/SHORTS/CHRONOLOGICAL", shorts.Url);
+        Assert.AreEqual(true, shorts.Metadata["isShort"]);
     }
 
     [TestMethod]
@@ -201,6 +264,85 @@ public class ShortsTests
     }
 
     private static string ChannelUrl(GrayjayPlugin plugin) => "https://example.com/" + plugin.Config.ID;
+
+    private static Subscription Subscribe(GrayjayPlugin plugin, string channel = "even")
+        => new Subscription(new PlatformChannel() { Url = ChannelUrl(plugin) + "/" + channel, Name = channel, Thumbnail = "https://example.com/thumbnail" });
+
+    [TestMethod]
+    [Timeout(30000)]
+    public void SubscriptionShortsAreCombinedNewestFirstAndOnlyRequestedOnUpdate()
+    {
+        using var enabled = new EnabledPlugins(PeekScript);
+        var plugin = enabled.Plugins[0];
+        var even = Subscribe(plugin);
+        var odd = Subscribe(plugin, "odd");
+
+        var evenShorts = SubscriptionShorts.GetShorts([even], false);
+        var shorts = SubscriptionShorts.GetShorts([even, odd], false);
+
+        CollectionAssert.AreEqual(
+            new[] { "even/0", "odd/1", "even/2", "odd/3", "even/4", "odd/5" }.Select(x => ChannelUrl(plugin) + "/" + x).ToList(),
+            shorts.Select(x => x.Url).ToList());
+        CollectionAssert.IsSubsetOf(evenShorts, shorts, "adding a channel doesn't request the others again");
+        Assert.IsTrue(shorts.All(x => x.ID.PluginID == plugin.Config.ID && x.Author.Thumbnail == "https://example.com/thumbnail"));
+
+        CollectionAssert.AreEqual(evenShorts, SubscriptionShorts.GetShorts([even], false), "only the given channels");
+        var updated = SubscriptionShorts.GetShorts([even], true);
+        CollectionAssert.AreEqual(evenShorts.Select(x => x.Url).ToList(), updated.Select(x => x.Url).ToList());
+        CollectionAssert.AreNotEqual(evenShorts.Select(x => x.Name).ToList(), updated.Select(x => x.Name).ToList());
+    }
+
+    [TestMethod]
+    [Timeout(30000)]
+    public void SubscriptionShortsUpdateOfOneChannelAlsoAppliesToTheOthers()
+    {
+        using var enabled = new EnabledPlugins(PeekScript);
+        var even = Subscribe(enabled.Plugins[0]);
+        var odd = Subscribe(enabled.Plugins[0], "odd");
+        var oddShorts = SubscriptionShorts.GetShorts([even, odd], false).Where(x => x.Url.Contains("/odd/")).ToList();
+
+        var updatedEven = SubscriptionShorts.GetShorts([even], true);
+        var shorts = SubscriptionShorts.GetShorts([even, odd], false);
+
+        CollectionAssert.IsSubsetOf(updatedEven, shorts, "the updated channel isn't requested again");
+        Assert.AreEqual(6, shorts.Count);
+        Assert.IsFalse(oddShorts.Any(shorts.Contains), "the other channel is requested again");
+        CollectionAssert.AreEqual(shorts, SubscriptionShorts.GetShorts([even, odd], false), "but only once");
+    }
+
+    [TestMethod]
+    [Timeout(30000)]
+    [DataRow("failing")]
+    [DataRow("null")]
+    [DataRow("object")]
+    public void SubscriptionShortsSkipChannelsWithUnusableResults(string channel)
+    {
+        using var enabled = new EnabledPlugins(PeekScript);
+        var plugin = enabled.Plugins[0];
+
+        Assert.AreEqual(3, SubscriptionShorts.GetShorts([Subscribe(plugin, channel), Subscribe(plugin)], false).Count);
+        Assert.AreEqual(0, SubscriptionShorts.GetShorts([Subscribe(plugin, channel)], true).Count);
+    }
+
+    [TestMethod]
+    [Timeout(30000)]
+    [DataRow(MixedOnlyChannelScript, DisplayName = "plugin that can't peek")]
+    [DataRow(PeekWithoutShortsScript, DisplayName = "plugin that can't peek Shorts")]
+    [DataRow(FailingPeekTypesScript, DisplayName = "plugin that fails to list what it can peek")]
+    public void SubscriptionShortsAreEmptyWithoutSupport(string script)
+    {
+        using var enabled = new EnabledPlugins(script, PeekScript);
+        var unsupported = Subscribe(enabled.Plugins[0]);
+        var unknown = new Subscription(new PlatformChannel() { Url = "https://example.com/unknown" });
+
+        Assert.IsFalse(SubscriptionShorts.IsSupported([]));
+        Assert.IsFalse(SubscriptionShorts.IsSupported([unsupported, unknown]));
+        Assert.AreEqual(0, SubscriptionShorts.GetShorts([unsupported, unknown], true).Count);
+
+        var supported = Subscribe(enabled.Plugins[1]);
+        Assert.IsTrue(SubscriptionShorts.IsSupported([unsupported, supported]));
+        Assert.AreEqual(3, SubscriptionShorts.GetShorts([unsupported, supported], false).Count);
+    }
 
     [TestMethod]
     [Timeout(30000)]

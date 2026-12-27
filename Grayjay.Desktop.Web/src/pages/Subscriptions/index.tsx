@@ -1,4 +1,4 @@
-import { createSignal, type Component, For, createResource, Show, createEffect, createMemo, Accessor } from 'solid-js';
+import { createSignal, type Component, For, createResource, Show, createEffect, createMemo, onCleanup, Accessor } from 'solid-js';
 import styles from './index.module.css';
 import { SubscriptionsBackend } from '../../backend/SubscriptionsBackend';
 import SearchBar from '../../components/topbars/SearchBar';
@@ -35,18 +35,22 @@ import iconSubscriptions from '../../assets/icons/icon_nav_subscriptions.svg'
 import iconSearch from '../../assets/icons/icon24_search.svg'
 import { useNavigate } from '@solidjs/router';
 import EmptyContentView from '../../components/EmptyContentView';
+import ShortsShelf from '../../components/ShortsShelf';
+import { isShelfVisible } from '../../components/ShortsShelf/visibility';
+import { DerivedPager } from '../../backend/models/pagers/DerivedPager';
+import { isShort, mergeShorts, needsMoreShorts, ShortsLayout } from '../../shorts';
 import { DialogButton, DialogDescriptor, IDialogOutput } from '../../overlays/OverlayDialog';
 import { SettingsBackend } from '../../backend/SettingsBackend';
 import { focusable } from '../../focusable'; void focusable;
 
 //const subs = await SubscriptionsBackend.subscriptions();
 //const subPager = await SubscriptionsBackend.subscriptionPager();
-const video = useVideo();
 
 //console.log(subs);
 //console.log(subPager);
 
 const SubscriptionsPage: Component = () => {
+  const video = useVideo();
   const navigate = useNavigate();
 
   const [subProgress$, setSubProgress] = createSignal<number>(0);
@@ -96,6 +100,30 @@ const SubscriptionsPage: Component = () => {
     const filterPager =  await SubscriptionsBackend.subscriptionFilterChannelPager(url[0]);
     return filterPager;
   });
+  let doUpdateShorts = false;
+  const [canGetShorts$, canGetShortsResource] = createResourceDefault(async () => await SubscriptionsBackend.canGetSubscriptionShorts());
+  const shortsSource$ = createMemo(() => canGetShorts$() && subs$()?.length
+    ? { group: selectedGroup$(), channel: selectedGroup$() ? undefined : selectedCreators$()[0] }
+    : undefined);
+  const [shortsPager$, shortsPagerResource] = createResourceDefault(shortsSource$, async (source) => {
+    const shouldUpdate = doUpdateShorts;
+    doUpdateShorts = false;
+    const pager = await SubscriptionsBackend.subscriptionShortsPager(source.group, source.channel, shouldUpdate);
+    return Object.assign(pager, { source });
+  });
+  StateWebsocket.registerHandlerNew("SourceSettingsApplied", async () => {
+    const hadSource = !!shortsSource$();
+    await canGetShortsResource.refetch();
+    if (hadSource && shortsSource$())
+      shortsPagerResource.refetch();
+  }, "subsbar");
+  onCleanup(() => StateWebsocket.unregisterHandler("SourceSettingsApplied", "subsbar"));
+  const isMixed$ = createMemo(() => StateGlobal.settings$()?.object?.shorts?.subscriptionsLayout === ShortsLayout.Mixed);
+  const viewAllShorts = () => {
+    const { group, channel } = shortsSource$() ?? {};
+    const query = group ? "?group=" + encodeURIComponent(group) : channel ? "?channel=" + encodeURIComponent(channel) : "";
+    navigate("/web/subscriptions/shorts" + query);
+  };
   createEffect(()=>{
     console.log("Group changed: " + selectedGroup$());
     subGroupPagerResource.refetch();
@@ -114,8 +142,43 @@ const SubscriptionsPage: Component = () => {
     else
       return subGroupPager$();
   });
+  // Kept while the Shorts reload, but not when they are from another group or creator.
+  const mixedShortsPager$ = createMemo(() => {
+    const pager = isMixed$() ? shortsPager$() : undefined;
+    const source = shortsSource$();
+    return pager && source && pager.source.group === source.group && pager.source.channel === source.channel ? pager : undefined;
+  });
+  const gridPager$ = createMemo(() => {
+    const videos = currentPager$();
+    const shorts = mixedShortsPager$();
+    if (!videos)
+      return undefined;
+
+    // One load at a time, because simultaneous ones would skip a page.
+    let shortsLoad: Promise<void> | undefined;
+    const loadShorts = () => shortsLoad ??= (async () => {
+      while (shorts?.hasMore && needsMoreShorts(videos.data, shorts.data))
+        await shorts.nextPage();
+    })().finally(() => shortsLoad = undefined);
+    const isShown = (item: IPlatformContent) => !isShort(item) || StateGlobal.getSourceState(item.id?.pluginID)?.showShortsInSubscriptionVideos !== false;
+    const pager = new DerivedPager<IPlatformContent>({
+      sources: shorts ? [videos, shorts] : [videos],
+      getItems: () => mergeShorts(videos.data.filter(isShown), shorts?.data ?? [], videos.hasMore),
+      hasMore: () => videos.hasMore || !!shorts?.hasMore,
+      loadMore: async () => {
+        await shortsLoad;
+        if (videos.hasMore)
+          await videos.nextPage();
+        else if (shorts?.hasMore)
+          await shorts.nextPage();
+        await loadShorts();
+      }
+    });
+    loadShorts().catch(error => console.error("Failed to load more Shorts", error));
+    return pager;
+  });
   createEffect(()=>{
-    const pager = currentPager$();
+    const pager = gridPager$();
     console.log("Current pager changed", {filteredItems: pager?.dataFiltered.length, items: pager?.data.length});
     if(pager)
       updateFilter(pager, getFilter());
@@ -158,7 +221,7 @@ const SubscriptionsPage: Component = () => {
   ];
   function toggleFilter(index: number){
     filters[index].active[1](!filters[index].active[0]());
-    const pager = currentPager$();
+    const pager = gridPager$();
     if(pager)
       updateFilter(pager, getFilter());
   }
@@ -222,6 +285,10 @@ const SubscriptionsPage: Component = () => {
       new MenuItemButton("Reload from Update", iconRefresh, "Updates the subscriptions", ()=>{
         doUpdate = true;
         subPagerResource.refetch();
+        if (shortsSource$()) {
+          doUpdateShorts = true;
+          shortsPagerResource.refetch();
+        }
         setShowReloadMenu(false);
       }),
       new MenuItemButton("Reload from Cache", iconRefresh, "Just reloads the cached view", ()=>{
@@ -450,6 +517,10 @@ const SubscriptionsPage: Component = () => {
                 </div>
               </Show>
           </div>
+          <Show when={!isMixed$() && shortsSource$() && filters[FilterType.Media].active[0]() && isShelfVisible(shortsPager$)}>
+            <ShortsShelf pager={shortsPager$()} isLoading={shortsPager$.loading} outerContainerRef={scrollContainerRef} onViewAll={viewAllShorts}
+              onShortClick={(short) => video?.actions.openShorts(shortsPager$()!, short)} />
+          </Show>
           <Show when={!currentPager$() || (hasSelectedCreator$() && filterPager$.state != "ready")}>
             <LoaderGrid itemCount={18} />
           </Show>
@@ -458,7 +529,7 @@ const SubscriptionsPage: Component = () => {
               <Portal>
                 <SettingsMenu menu={reloadMenu} show={showReloadMenu$()} anchor={anchor} onHide={()=>setShowReloadMenu(false)} />
               </Portal>
-              <ContentGrid pager={currentPager$()} outerContainerRef={scrollContainerRef} useCache={true} openChannelButton={true} />
+              <ContentGrid pager={gridPager$()} outerContainerRef={scrollContainerRef} useCache={true} openChannelButton={true} />
             </div>
           </Show>
         </Show>

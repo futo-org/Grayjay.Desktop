@@ -264,6 +264,35 @@ namespace Grayjay.ClientServer.Controllers
         }
 
 
+        private const int SHORTS_PAGE_SIZE = 40;
+
+        [HttpGet]
+        public async Task<bool> CanGetSubscriptionShorts()
+        {
+            await StatePlatform.WaitForStartup();
+            return SubscriptionShorts.IsSupported(StateSubscriptions.GetSubscriptions());
+        }
+        [HttpGet]
+        public async Task<PagerResult<PlatformVideo>> SubscriptionShortsLoad(int offset = 0, string? groupId = null, string? channelUrl = null, bool updated = false)
+        {
+            await StatePlatform.WaitForStartup();
+            var subs = StateSubscriptions.GetSubscriptions();
+            if (!string.IsNullOrEmpty(groupId))
+            {
+                var urls = StateSubscriptions.GetGroup(groupId)?.Urls ?? new List<string>();
+                subs = subs.Where(x => urls.Any(y => x.isChannel(y))).ToList();
+            }
+            else if (!string.IsNullOrEmpty(channelUrl))
+                subs = subs.Where(x => x.isChannel(channelUrl)).ToList();
+
+            var shorts = SubscriptionShorts.GetShorts(subs, updated);
+            return new PagerResult<PlatformVideo>()
+            {
+                Results = shorts.Skip(offset).Take(SHORTS_PAGE_SIZE).Select(StateHistory.AddVideoMetadata).ToArray(),
+                HasMore = shorts.Count > offset + SHORTS_PAGE_SIZE
+            };
+        }
+
         [HttpGet]
         public List<SubscriptionGroup> SubscriptionGroups()
         {

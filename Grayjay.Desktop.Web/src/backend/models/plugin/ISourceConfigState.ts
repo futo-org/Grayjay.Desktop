@@ -101,5 +101,6 @@ export interface ISourceConfigState {
     capabilities: ISourceCapabilities,
     capabilitiesChannel: IResultCapabilities,
     capabilitiesSearch: IResultCapabilities,
-    hasShortsFeed: boolean
+    hasShortsFeed: boolean,
+    showShortsInSubscriptionVideos: boolean
 }
