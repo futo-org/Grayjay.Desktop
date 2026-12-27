@@ -102,9 +102,11 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
             <div class={styles.authorColumn} style={{
               "margin-left": showAuthorThumbnail$() ? "8px" : undefined
             }}>
-                <div class={styles.authorName} onClick={onClickAuthor}>{props.video?.author?.name ?? "Unknown"}</div>
+                <Show when={props.video?.author?.name}>
+                    <div class={styles.authorName} onClick={onClickAuthor}>{props.video?.author?.name}</div>
+                </Show>
                 <Show when={props.video}>
-                    <div class={styles.metadata}><Show when={(props.video?.viewCount ?? 0) > 0}>{toHumanNumber(props.video?.viewCount)} views • </Show>{toHumanNowDiffString(props.video?.dateTime)}</div>
+                    <div class={styles.metadata}><Show when={(props.video?.viewCount ?? 0) > 0}>{toHumanNumber(props.video?.viewCount)} views{toHumanNowDiffString(props.video?.dateTime) ? " • " : ""}</Show>{toHumanNowDiffString(props.video?.dateTime)}</div>
                 </Show>
             </div>
             

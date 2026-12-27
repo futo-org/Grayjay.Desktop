@@ -1544,9 +1544,9 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             tokens.push(toHumanNumber(viewCount) + " views");
         }
 
-        const date = dateTime$();
+        const date = toHumanNowDiffString(dateTime$());
         if (date) {
-            tokens.push(toHumanNowDiffString(date));
+            tokens.push(date);
             //tokens.push(toHumanNowDiffStringMinDay(date));
         }
 
