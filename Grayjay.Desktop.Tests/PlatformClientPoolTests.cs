@@ -135,4 +135,37 @@ public class PlatformClientPoolTests
         await Assert.ThrowsExceptionAsync<InvalidOperationException>(async () => await creating.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.IsTrue(pool.IsDead);
     }
+
+    [TestMethod]
+    [Timeout(15000)]
+    public void PoolDiesOnlyOnce()
+    {
+        using var parent = new Parent();
+        var pool = new PlatformClientPool(parent);
+        int deaths = 0;
+        pool.OnDead += (_, _) => deaths++;
+        parent.Disable();
+        parent.Initialize();
+        parent.Disable();
+        Assert.AreEqual(1, deaths);
+    }
+
+    [TestMethod]
+    [Timeout(15000)]
+    public void EveryRestartReplacesThePooledClients()
+    {
+        using var parent = new Parent();
+        var channels = new PlatformMultiClientPool("channels");
+        var pagers = new PlatformMultiClientPool("pagers");
+        // Only used before the first restart, like the channels of a source.
+        channels.GetClientPooled(parent);
+        for (int i = 0; i < 3; i++)
+        {
+            var client = pagers.GetClientPooled(parent);
+            parent.Disable();
+            Assert.IsFalse(client.IsInitialized, "restart " + i);
+            parent.Initialize();
+            Assert.AreNotSame(client, pagers.GetClientPooled(parent), "restart " + i);
+        }
+    }
 }
