@@ -39,7 +39,7 @@ const VideoThumbnailView: Component<VideoProps> = (props) => {
   const navigate = useNavigate();
   function onClickAuthor() {
       const author = props.video?.author;
-      if(author)
+      if(author?.url)
         navigate("/web/channel?url=" + encodeURIComponent(author.url), { state: { author } });
   }
 

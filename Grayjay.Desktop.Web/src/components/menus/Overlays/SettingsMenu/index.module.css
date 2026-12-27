@@ -183,6 +183,13 @@
     cursor: pointer;
     background-color: rgba(255,255,255,0.1)
 }
+.menuButton.disabled {
+    cursor: default;
+    opacity: 0.4;
+}
+.menuButton.disabled:hover {
+    background-color: transparent;
+}
 .menuButton .icon {
     height: 25px;
     width: 25px;

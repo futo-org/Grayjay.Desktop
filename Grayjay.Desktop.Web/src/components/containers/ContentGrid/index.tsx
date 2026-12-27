@@ -102,7 +102,7 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                         const author = content?.author;
                         if(author)
                             navigate("/web/channel?url=" + encodeURIComponent(author.url), { state: { author } });
-                    }) ] : [],
+                    }, !content?.author?.url) ] : [],
                     new MenuItemButton("Add to queue", iconQueue, undefined, ()=>{
                         video?.actions.addToQueue(content as IPlatformVideo);
                     }),
@@ -126,7 +126,7 @@ const ContentGrid: Component<ContentGridProps> = (props) => {
                         const author = content?.author;
                         if(author)
                             navigate("/web/channel?url=" + encodeURIComponent(author.url), { state: { author } });
-                    }),
+                    }, !content?.author?.url),
                 ]),
                 /*
                 new MenuSeperator(),

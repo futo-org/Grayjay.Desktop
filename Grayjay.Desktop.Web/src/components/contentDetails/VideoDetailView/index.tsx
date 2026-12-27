@@ -915,11 +915,12 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     const navigate = useNavigate();
     function onClickAuthor() {
         const author = author$();
-        if (author) {
+        if (author?.url) {
             navigate("/web/channel?url=" + encodeURIComponent(author.url), { state: { author } });
             minimize();
         }
     }
+    const authorCursor$ = () => author$()?.url ? undefined : "default";
 
     let isLoading = false;
     async function onScrollEnd() {
@@ -2063,17 +2064,17 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             </div>
                             <div class={styles.authorContainer}>
                                 <Show when={isThumbnailValid$()}>
-                                    <img src={author$()?.thumbnail} class={styles.author} alt="author" onClick={onClickAuthor} referrerPolicy='no-referrer' />
+                                    <img src={author$()?.thumbnail} class={styles.author} style={{ cursor: authorCursor$() }} alt="author" onClick={onClickAuthor} referrerPolicy='no-referrer' />
                                 </Show>
                                 <div class={styles.authorDescription} style={{
                                     "margin-left": isThumbnailValid$() ? undefined : "40px"
                                 }}>
-                                    <div class={styles.authorName} onClick={onClickAuthor} use:focusable={{
+                                    <div class={styles.authorName} style={{ cursor: authorCursor$() }} onClick={onClickAuthor} use:focusable={{
                                         onPress: onClickAuthor
                                     }}>{author$()?.name}</div>
                                     <div style="flex-grow:1;"></div>
                                     <Show when={(author$()?.subscribers ?? 0) > 0}>
-                                        <div class={styles.authorMetadata} onClick={onClickAuthor}>{toHumanNumber(author$()?.subscribers)} subscribers</div>
+                                        <div class={styles.authorMetadata} style={{ cursor: authorCursor$() }} onClick={onClickAuthor}>{toHumanNumber(author$()?.subscribers)} subscribers</div>
                                         <div style="flex-grow:1;"></div>
                                     </Show>
                                 </div>

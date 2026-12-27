@@ -114,7 +114,8 @@ export interface IMenuButton extends MenuItem {
   name: string,
   icon: string,
   description?: string,
-  onClick: () => void
+  onClick: () => void,
+  disabled?: boolean
 }
 export class MenuItemButton implements IMenuButton {
   type = "button"
@@ -122,12 +123,14 @@ export class MenuItemButton implements IMenuButton {
   icon: string
   description?: string
   onClick: () => void
+  disabled?: boolean
 
-  constructor(name: string, icon: string, description: string | undefined, onClick: () => void) {
+  constructor(name: string, icon: string, description: string | undefined, onClick: () => void, disabled?: boolean) {
     this.name = name;
     this.icon = icon;
     this.description = description;
     this.onClick = onClick;
+    this.disabled = disabled;
   }
 }
 
@@ -268,6 +271,8 @@ const SettingsMenu: Component<SettingsMenuProps> = (props: SettingsMenuProps) =>
           props.onHide();
     }
     function clickButton(option: IMenuButton) {
+        if(option?.disabled)
+          return;
         console.log("Button clicked", option);
         option?.onClick();
         if(props.onHide)
@@ -554,8 +559,10 @@ const SettingsMenu: Component<SettingsMenuProps> = (props: SettingsMenuProps) =>
               <Match when={item.type == "button"}>
                 <div 
                   class={styles.menuButton} 
+                  classList={{[styles.disabled]: (item as IMenuButton).disabled}}
                   onClick={()=>clickButton(item as IMenuButton)}
                   use:focusable={{
+                    disabled: (item as IMenuButton).disabled,
                     focusInert: createMemo(() => props.inputSource === "pointer"),
                     onPress: () => clickButton(item as IMenuButton),
                     onBack: settingsMenuBack,
