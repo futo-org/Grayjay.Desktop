@@ -201,9 +201,13 @@ namespace Grayjay.ClientServer.States
         public static PlatformVideo AddVideoMetadata(PlatformVideo video)
         {
             long watched = StateHistory.GetHistoryPosition(video.Url);
-            return video
-                .AddMetadata("position", watched)
-                .AddMetadata("watched", StateHistory.IsHistoryWatchedPercentage(watched, video.Duration));
+            // Replaced instead of changed, because the video can be getting saved to the cache.
+            video.Metadata = new Dictionary<string, object>(video.Metadata)
+            {
+                ["position"] = watched,
+                ["watched"] = StateHistory.IsHistoryWatchedPercentage(watched, video.Duration)
+            };
+            return video;
         }
 
 
