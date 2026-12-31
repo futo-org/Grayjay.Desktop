@@ -25,7 +25,7 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       byte[] descriptorData = global::System.Convert.FromBase64String(
           string.Concat(
             "CiVzYWJyL3ZpZGVvX3BsYXliYWNrX2Ficl9yZXF1ZXN0LnByb3RvEgRzYWJy",
-            "GhFzYWJyL2NvbW1vbi5wcm90byLPBgoOQ2xpZW50QWJyU3RhdGUSMgoqdGlt",
+            "GhFzYWJyL2NvbW1vbi5wcm90byLmBgoOQ2xpZW50QWJyU3RhdGUSMgoqdGlt",
             "ZV9zaW5jZV9sYXN0X21hbnVhbF9mb3JtYXRfc2VsZWN0aW9uX21zGA0gASgD",
             "Eh0KFWxhc3RfbWFudWFsX2RpcmVjdGlvbhgOIAEoBRInCh9sYXN0X21hbnVh",
             "bF9zZWxlY3RlZF9yZXNvbHV0aW9uGBAgASgDEh0KFWRldGFpbGVkX25ldHdv",
@@ -33,50 +33,51 @@ namespace Grayjay.ClientServer.Sabr.Proto {
             "HgoWY2xpZW50X3ZpZXdwb3J0X2hlaWdodBgTIAEoAxIZChFzdGlja3lfcmVz",
             "b2x1dGlvbhgVIAEoAxIaChJiYW5kd2lkdGhfZXN0aW1hdGUYFyABKAMSGwoO",
             "cGxheWVyX3RpbWVfbXMYHCABKANIAIgBARIfChd0aW1lX3NpbmNlX2xhc3Rf",
-            "c2Vla19tcxgdIAEoAxIXCgp2aXNpYmlsaXR5GCIgASgDSAGIAQESIgoadGlt",
-            "ZV9zaW5jZV9sYXN0X3JlcXVlc3RfbXMYJCABKAMSMwoSbWVkaWFfY2FwYWJp",
-            "bGl0aWVzGCYgASgLMhcuc2Fici5NZWRpYUNhcGFiaWxpdGllcxIhChl0aW1l",
-            "X3NpbmNlX2xhc3RfYWN0aW9uX21zGCcgASgDEjUKHGVuYWJsZWRfdHJhY2tf",
-            "dHlwZXNfYml0ZmllbGQYKCABKA4yDy5zYWJyLk1lZGlhVHlwZRIUCgxwbGF5",
-            "ZXJfc3RhdGUYLCABKAUSEwoLZHJjX2VuYWJsZWQYLiABKAgSGgoSbmV0d29y",
-            "a19sYXRlbmN5X21zGDkgASgDEhcKCnByZWZlcl92cDkYOiABKAhIAogBARIf",
-            "ChdzZWxlY3RlZF9xdWFsaXR5X2hlaWdodBg7IAEoAxITCgtpc19wcmVmZXRj",
-            "aBg9IAEoCBIfChdzYWJyX2xpY2Vuc2VfY29uc3RyYWludBg/IAEoDBIiChph",
-            "bGxvd19wcm94aW1hX2xpdmVfbGF0ZW5jeRhAIAEoAxIWCg1wbGF5YmFja19y",
-            "YXRlGJ0CIAEoAkIRCg9fcGxheWVyX3RpbWVfbXNCDQoLX3Zpc2liaWxpdHlC",
-            "DQoLX3ByZWZlcl92cDkicwoRTWVkaWFDYXBhYmlsaXRpZXMSIQoZdmlkZW9f",
-            "Zm9ybWF0X2NhcGFiaWxpdGllcxgBIAMoBRIhChlhdWRpb19mb3JtYXRfY2Fw",
-            "YWJpbGl0aWVzGAIgAygFEhgKEGhkcl9tb2RlX2JpdG1hc2sYBSABKAUiuwEK",
-            "DUJ1ZmZlcmVkUmFuZ2USIQoJZm9ybWF0X2lkGAEgASgLMg4uc2Fici5Gb3Jt",
-            "YXRJZBIVCg1zdGFydF90aW1lX21zGAIgASgDEhMKC2R1cmF0aW9uX21zGAMg",
-            "ASgDEhsKE3N0YXJ0X3NlZ21lbnRfaW5kZXgYBCABKAMSGQoRZW5kX3NlZ21l",
-            "bnRfaW5kZXgYBSABKAMSIwoKdGltZV9yYW5nZRgGIAEoCzIPLnNhYnIuVGlt",
-            "ZVJhbmdlIokBCgpDbGllbnRJbmZvEhMKC2RldmljZV9tYWtlGAwgASgJEhQK",
-            "DGRldmljZV9tb2RlbBgNIAEoCRITCgtjbGllbnRfbmFtZRgQIAEoBRIWCg5j",
-            "bGllbnRfdmVyc2lvbhgRIAEoCRIPCgdvc19uYW1lGBIgASgJEhIKCm9zX3Zl",
-            "cnNpb24YEyABKAkiKgoLU2FickNvbnRleHQSDAoEdHlwZRgBIAEoBRINCgV2",
-            "YWx1ZRgCIAEoDCKrAQoPU3RyZWFtZXJDb250ZXh0EiUKC2NsaWVudF9pbmZv",
-            "GAEgASgLMhAuc2Fici5DbGllbnRJbmZvEhAKCHBvX3Rva2VuGAIgASgMEhcK",
-            "D3BsYXliYWNrX2Nvb2tpZRgDIAEoDBIoCg1zYWJyX2NvbnRleHRzGAUgAygL",
-            "MhEuc2Fici5TYWJyQ29udGV4dBIcChR1bnNlbnRfc2Ficl9jb250ZXh0cxgG",
-            "IAMoBSI8ChBBZEN1ZXBvaW50Q29uZmlnEhMKC2N1ZXBvaW50X2lkGAcgASgJ",
-            "EhMKC21hZ2ljX3ZhbHVlGAggASgFIpQDChdWaWRlb1BsYXliYWNrQWJyUmVx",
-            "dWVzdBIuChBjbGllbnRfYWJyX3N0YXRlGAEgASgLMhQuc2Fici5DbGllbnRB",
-            "YnJTdGF0ZRIrChNzZWxlY3RlZF9mb3JtYXRfaWRzGAIgAygLMg4uc2Fici5G",
-            "b3JtYXRJZBIsCg9idWZmZXJlZF9yYW5nZXMYAyADKAsyEy5zYWJyLkJ1ZmZl",
-            "cmVkUmFuZ2USJwofdmlkZW9fcGxheWJhY2tfdXN0cmVhbWVyX2NvbmZpZxgF",
-            "IAEoDBIyChpwcmVmZXJyZWRfYXVkaW9fZm9ybWF0X2lkcxgQIAMoCzIOLnNh",
-            "YnIuRm9ybWF0SWQSMgoacHJlZmVycmVkX3ZpZGVvX2Zvcm1hdF9pZHMYESAD",
-            "KAsyDi5zYWJyLkZvcm1hdElkEi8KEHN0cmVhbWVyX2NvbnRleHQYEyABKAsy",
-            "FS5zYWJyLlN0cmVhbWVyQ29udGV4dBIsCgxhZF9jdWVwb2ludHMYGCADKAsy",
-            "Fi5zYWJyLkFkQ3VlcG9pbnRDb25maWcqaAoJTWVkaWFUeXBlEhMKD01FRElB",
-            "X1RZUEVfTk9ORRAAEhQKEE1FRElBX1RZUEVfQVVESU8QARIUChBNRURJQV9U",
-            "WVBFX1ZJREVPEAISGgoWTUVESUFfVFlQRV9BVURJT19WSURFTxADQiKqAh9H",
-            "cmF5amF5LkNsaWVudFNlcnZlci5TYWJyLlByb3RvYgZwcm90bzM="));
+            "c2Vla19tcxgdIAEoAxIXCgp2aXNpYmlsaXR5GCIgASgDSAGIAQESFQoNcGxh",
+            "eWJhY2tfcmF0ZRgjIAEoAhIhChRlbGFwc2VkX3dhbGxfdGltZV9tcxgkIAEo",
+            "A0gCiAEBEjMKEm1lZGlhX2NhcGFiaWxpdGllcxgmIAEoCzIXLnNhYnIuTWVk",
+            "aWFDYXBhYmlsaXRpZXMSIQoZdGltZV9zaW5jZV9sYXN0X2FjdGlvbl9tcxgn",
+            "IAEoAxI1ChxlbmFibGVkX3RyYWNrX3R5cGVzX2JpdGZpZWxkGCggASgOMg8u",
+            "c2Fici5NZWRpYVR5cGUSFAoMcGxheWVyX3N0YXRlGCwgASgFEhMKC2RyY19l",
+            "bmFibGVkGC4gASgIEhoKEm5ldHdvcmtfbGF0ZW5jeV9tcxg5IAEoAxIXCgpw",
+            "cmVmZXJfdnA5GDogASgISAOIAQESHwoXc2VsZWN0ZWRfcXVhbGl0eV9oZWln",
+            "aHQYOyABKAMSEwoLaXNfcHJlZmV0Y2gYPSABKAgSHwoXc2Ficl9saWNlbnNl",
+            "X2NvbnN0cmFpbnQYPyABKAwSIgoaYWxsb3dfcHJveGltYV9saXZlX2xhdGVu",
+            "Y3kYQCABKANCEQoPX3BsYXllcl90aW1lX21zQg0KC192aXNpYmlsaXR5QhcK",
+            "FV9lbGFwc2VkX3dhbGxfdGltZV9tc0INCgtfcHJlZmVyX3ZwOSJzChFNZWRp",
+            "YUNhcGFiaWxpdGllcxIhChl2aWRlb19mb3JtYXRfY2FwYWJpbGl0aWVzGAEg",
+            "AygFEiEKGWF1ZGlvX2Zvcm1hdF9jYXBhYmlsaXRpZXMYAiADKAUSGAoQaGRy",
+            "X21vZGVfYml0bWFzaxgFIAEoBSK7AQoNQnVmZmVyZWRSYW5nZRIhCglmb3Jt",
+            "YXRfaWQYASABKAsyDi5zYWJyLkZvcm1hdElkEhUKDXN0YXJ0X3RpbWVfbXMY",
+            "AiABKAMSEwoLZHVyYXRpb25fbXMYAyABKAMSGwoTc3RhcnRfc2VnbWVudF9p",
+            "bmRleBgEIAEoAxIZChFlbmRfc2VnbWVudF9pbmRleBgFIAEoAxIjCgp0aW1l",
+            "X3JhbmdlGAYgASgLMg8uc2Fici5UaW1lUmFuZ2UiiQEKCkNsaWVudEluZm8S",
+            "EwoLZGV2aWNlX21ha2UYDCABKAkSFAoMZGV2aWNlX21vZGVsGA0gASgJEhMK",
+            "C2NsaWVudF9uYW1lGBAgASgFEhYKDmNsaWVudF92ZXJzaW9uGBEgASgJEg8K",
+            "B29zX25hbWUYEiABKAkSEgoKb3NfdmVyc2lvbhgTIAEoCSIqCgtTYWJyQ29u",
+            "dGV4dBIMCgR0eXBlGAEgASgFEg0KBXZhbHVlGAIgASgMIqsBCg9TdHJlYW1l",
+            "ckNvbnRleHQSJQoLY2xpZW50X2luZm8YASABKAsyEC5zYWJyLkNsaWVudElu",
+            "Zm8SEAoIcG9fdG9rZW4YAiABKAwSFwoPcGxheWJhY2tfY29va2llGAMgASgM",
+            "EigKDXNhYnJfY29udGV4dHMYBSADKAsyES5zYWJyLlNhYnJDb250ZXh0EhwK",
+            "FHVuc2VudF9zYWJyX2NvbnRleHRzGAYgAygFIjwKEEFkQ3VlcG9pbnRDb25m",
+            "aWcSEwoLY3VlcG9pbnRfaWQYByABKAkSEwoLbWFnaWNfdmFsdWUYCCABKAUi",
+            "lAMKF1ZpZGVvUGxheWJhY2tBYnJSZXF1ZXN0Ei4KEGNsaWVudF9hYnJfc3Rh",
+            "dGUYASABKAsyFC5zYWJyLkNsaWVudEFiclN0YXRlEisKE3NlbGVjdGVkX2Zv",
+            "cm1hdF9pZHMYAiADKAsyDi5zYWJyLkZvcm1hdElkEiwKD2J1ZmZlcmVkX3Jh",
+            "bmdlcxgDIAMoCzITLnNhYnIuQnVmZmVyZWRSYW5nZRInCh92aWRlb19wbGF5",
+            "YmFja191c3RyZWFtZXJfY29uZmlnGAUgASgMEjIKGnByZWZlcnJlZF9hdWRp",
+            "b19mb3JtYXRfaWRzGBAgAygLMg4uc2Fici5Gb3JtYXRJZBIyChpwcmVmZXJy",
+            "ZWRfdmlkZW9fZm9ybWF0X2lkcxgRIAMoCzIOLnNhYnIuRm9ybWF0SWQSLwoQ",
+            "c3RyZWFtZXJfY29udGV4dBgTIAEoCzIVLnNhYnIuU3RyZWFtZXJDb250ZXh0",
+            "EiwKDGFkX2N1ZXBvaW50cxgYIAMoCzIWLnNhYnIuQWRDdWVwb2ludENvbmZp",
+            "ZypoCglNZWRpYVR5cGUSEwoPTUVESUFfVFlQRV9OT05FEAASFAoQTUVESUFf",
+            "VFlQRV9BVURJTxABEhQKEE1FRElBX1RZUEVfVklERU8QAhIaChZNRURJQV9U",
+            "WVBFX0FVRElPX1ZJREVPEANCIqoCH0dyYXlqYXkuQ2xpZW50U2VydmVyLlNh",
+            "YnIuUHJvdG9iBnByb3RvMw=="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Grayjay.ClientServer.Sabr.Proto.CommonReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Grayjay.ClientServer.Sabr.Proto.MediaType), }, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Grayjay.ClientServer.Sabr.Proto.ClientAbrState), global::Grayjay.ClientServer.Sabr.Proto.ClientAbrState.Parser, new[]{ "TimeSinceLastManualFormatSelectionMs", "LastManualDirection", "LastManualSelectedResolution", "DetailedNetworkType", "ClientViewportWidth", "ClientViewportHeight", "StickyResolution", "BandwidthEstimate", "PlayerTimeMs", "TimeSinceLastSeekMs", "Visibility", "TimeSinceLastRequestMs", "MediaCapabilities", "TimeSinceLastActionMs", "EnabledTrackTypesBitfield", "PlayerState", "DrcEnabled", "NetworkLatencyMs", "PreferVp9", "SelectedQualityHeight", "IsPrefetch", "SabrLicenseConstraint", "AllowProximaLiveLatency", "PlaybackRate" }, new[]{ "PlayerTimeMs", "Visibility", "PreferVp9" }, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Grayjay.ClientServer.Sabr.Proto.ClientAbrState), global::Grayjay.ClientServer.Sabr.Proto.ClientAbrState.Parser, new[]{ "TimeSinceLastManualFormatSelectionMs", "LastManualDirection", "LastManualSelectedResolution", "DetailedNetworkType", "ClientViewportWidth", "ClientViewportHeight", "StickyResolution", "BandwidthEstimate", "PlayerTimeMs", "TimeSinceLastSeekMs", "Visibility", "PlaybackRate", "ElapsedWallTimeMs", "MediaCapabilities", "TimeSinceLastActionMs", "EnabledTrackTypesBitfield", "PlayerState", "DrcEnabled", "NetworkLatencyMs", "PreferVp9", "SelectedQualityHeight", "IsPrefetch", "SabrLicenseConstraint", "AllowProximaLiveLatency" }, new[]{ "PlayerTimeMs", "Visibility", "ElapsedWallTimeMs", "PreferVp9" }, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Grayjay.ClientServer.Sabr.Proto.MediaCapabilities), global::Grayjay.ClientServer.Sabr.Proto.MediaCapabilities.Parser, new[]{ "VideoFormatCapabilities", "AudioFormatCapabilities", "HdrModeBitmask" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Grayjay.ClientServer.Sabr.Proto.BufferedRange), global::Grayjay.ClientServer.Sabr.Proto.BufferedRange.Parser, new[]{ "FormatId", "StartTimeMs", "DurationMs", "StartSegmentIndex", "EndSegmentIndex", "TimeRange" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Grayjay.ClientServer.Sabr.Proto.ClientInfo), global::Grayjay.ClientServer.Sabr.Proto.ClientInfo.Parser, new[]{ "DeviceMake", "DeviceModel", "ClientName", "ClientVersion", "OsName", "OsVersion" }, null, null, null, null),
@@ -148,7 +149,8 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       playerTimeMs_ = other.playerTimeMs_;
       timeSinceLastSeekMs_ = other.timeSinceLastSeekMs_;
       visibility_ = other.visibility_;
-      timeSinceLastRequestMs_ = other.timeSinceLastRequestMs_;
+      playbackRate_ = other.playbackRate_;
+      elapsedWallTimeMs_ = other.elapsedWallTimeMs_;
       mediaCapabilities_ = other.mediaCapabilities_ != null ? other.mediaCapabilities_.Clone() : null;
       timeSinceLastActionMs_ = other.timeSinceLastActionMs_;
       enabledTrackTypesBitfield_ = other.enabledTrackTypesBitfield_;
@@ -160,7 +162,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       isPrefetch_ = other.isPrefetch_;
       sabrLicenseConstraint_ = other.sabrLicenseConstraint_;
       allowProximaLiveLatency_ = other.allowProximaLiveLatency_;
-      playbackRate_ = other.playbackRate_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -332,16 +333,40 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       _hasBits0 &= ~2;
     }
 
-    /// <summary>Field number for the "time_since_last_request_ms" field.</summary>
-    public const int TimeSinceLastRequestMsFieldNumber = 36;
-    private long timeSinceLastRequestMs_;
+    /// <summary>Field number for the "playback_rate" field.</summary>
+    public const int PlaybackRateFieldNumber = 35;
+    private float playbackRate_;
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public long TimeSinceLastRequestMs {
-      get { return timeSinceLastRequestMs_; }
+    public float PlaybackRate {
+      get { return playbackRate_; }
       set {
-        timeSinceLastRequestMs_ = value;
+        playbackRate_ = value;
       }
+    }
+
+    public const int ElapsedWallTimeMsFieldNumber = 36;
+    private readonly static long ElapsedWallTimeMsDefaultValue = 0L;
+
+    private long elapsedWallTimeMs_;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public long ElapsedWallTimeMs {
+      get { if ((_hasBits0 & 4) != 0) { return elapsedWallTimeMs_; } else { return ElapsedWallTimeMsDefaultValue; } }
+      set {
+        _hasBits0 |= 4;
+        elapsedWallTimeMs_ = value;
+      }
+    }
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool HasElapsedWallTimeMs {
+      get { return (_hasBits0 & 4) != 0; }
+    }
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void ClearElapsedWallTimeMs() {
+      _hasBits0 &= ~4;
     }
 
     /// <summary>Field number for the "media_capabilities" field.</summary>
@@ -424,9 +449,9 @@ namespace Grayjay.ClientServer.Sabr.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public bool PreferVp9 {
-      get { if ((_hasBits0 & 4) != 0) { return preferVp9_; } else { return PreferVp9DefaultValue; } }
+      get { if ((_hasBits0 & 8) != 0) { return preferVp9_; } else { return PreferVp9DefaultValue; } }
       set {
-        _hasBits0 |= 4;
+        _hasBits0 |= 8;
         preferVp9_ = value;
       }
     }
@@ -434,13 +459,13 @@ namespace Grayjay.ClientServer.Sabr.Proto {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public bool HasPreferVp9 {
-      get { return (_hasBits0 & 4) != 0; }
+      get { return (_hasBits0 & 8) != 0; }
     }
     /// <summary>Clears the value of the "prefer_vp9" field</summary>
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public void ClearPreferVp9() {
-      _hasBits0 &= ~4;
+      _hasBits0 &= ~8;
     }
 
     /// <summary>Field number for the "selected_quality_height" field.</summary>
@@ -491,18 +516,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       }
     }
 
-    /// <summary>Field number for the "playback_rate" field.</summary>
-    public const int PlaybackRateFieldNumber = 285;
-    private float playbackRate_;
-    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
-    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
-    public float PlaybackRate {
-      get { return playbackRate_; }
-      set {
-        playbackRate_ = value;
-      }
-    }
-
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -529,7 +542,8 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (PlayerTimeMs != other.PlayerTimeMs) return false;
       if (TimeSinceLastSeekMs != other.TimeSinceLastSeekMs) return false;
       if (Visibility != other.Visibility) return false;
-      if (TimeSinceLastRequestMs != other.TimeSinceLastRequestMs) return false;
+      if (!pbc::ProtobufEqualityComparers.BitwiseSingleEqualityComparer.Equals(PlaybackRate, other.PlaybackRate)) return false;
+      if (ElapsedWallTimeMs != other.ElapsedWallTimeMs) return false;
       if (!object.Equals(MediaCapabilities, other.MediaCapabilities)) return false;
       if (TimeSinceLastActionMs != other.TimeSinceLastActionMs) return false;
       if (EnabledTrackTypesBitfield != other.EnabledTrackTypesBitfield) return false;
@@ -541,7 +555,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (IsPrefetch != other.IsPrefetch) return false;
       if (SabrLicenseConstraint != other.SabrLicenseConstraint) return false;
       if (AllowProximaLiveLatency != other.AllowProximaLiveLatency) return false;
-      if (!pbc::ProtobufEqualityComparers.BitwiseSingleEqualityComparer.Equals(PlaybackRate, other.PlaybackRate)) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -560,7 +573,8 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (HasPlayerTimeMs) hash ^= PlayerTimeMs.GetHashCode();
       if (TimeSinceLastSeekMs != 0L) hash ^= TimeSinceLastSeekMs.GetHashCode();
       if (HasVisibility) hash ^= Visibility.GetHashCode();
-      if (TimeSinceLastRequestMs != 0L) hash ^= TimeSinceLastRequestMs.GetHashCode();
+      if (PlaybackRate != 0F) hash ^= pbc::ProtobufEqualityComparers.BitwiseSingleEqualityComparer.GetHashCode(PlaybackRate);
+      if (HasElapsedWallTimeMs) hash ^= ElapsedWallTimeMs.GetHashCode();
       if (mediaCapabilities_ != null) hash ^= MediaCapabilities.GetHashCode();
       if (TimeSinceLastActionMs != 0L) hash ^= TimeSinceLastActionMs.GetHashCode();
       if (EnabledTrackTypesBitfield != global::Grayjay.ClientServer.Sabr.Proto.MediaType.None) hash ^= EnabledTrackTypesBitfield.GetHashCode();
@@ -572,7 +586,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (IsPrefetch != false) hash ^= IsPrefetch.GetHashCode();
       if (SabrLicenseConstraint.Length != 0) hash ^= SabrLicenseConstraint.GetHashCode();
       if (AllowProximaLiveLatency != 0L) hash ^= AllowProximaLiveLatency.GetHashCode();
-      if (PlaybackRate != 0F) hash ^= pbc::ProtobufEqualityComparers.BitwiseSingleEqualityComparer.GetHashCode(PlaybackRate);
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -635,9 +648,13 @@ namespace Grayjay.ClientServer.Sabr.Proto {
         output.WriteRawTag(144, 2);
         output.WriteInt64(Visibility);
       }
-      if (TimeSinceLastRequestMs != 0L) {
+      if (PlaybackRate != 0F) {
+        output.WriteRawTag(157, 2);
+        output.WriteFloat(PlaybackRate);
+      }
+      if (HasElapsedWallTimeMs) {
         output.WriteRawTag(160, 2);
-        output.WriteInt64(TimeSinceLastRequestMs);
+        output.WriteInt64(ElapsedWallTimeMs);
       }
       if (mediaCapabilities_ != null) {
         output.WriteRawTag(178, 2);
@@ -682,10 +699,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (AllowProximaLiveLatency != 0L) {
         output.WriteRawTag(128, 4);
         output.WriteInt64(AllowProximaLiveLatency);
-      }
-      if (PlaybackRate != 0F) {
-        output.WriteRawTag(237, 17);
-        output.WriteFloat(PlaybackRate);
       }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
@@ -741,9 +754,13 @@ namespace Grayjay.ClientServer.Sabr.Proto {
         output.WriteRawTag(144, 2);
         output.WriteInt64(Visibility);
       }
-      if (TimeSinceLastRequestMs != 0L) {
+      if (PlaybackRate != 0F) {
+        output.WriteRawTag(157, 2);
+        output.WriteFloat(PlaybackRate);
+      }
+      if (HasElapsedWallTimeMs) {
         output.WriteRawTag(160, 2);
-        output.WriteInt64(TimeSinceLastRequestMs);
+        output.WriteInt64(ElapsedWallTimeMs);
       }
       if (mediaCapabilities_ != null) {
         output.WriteRawTag(178, 2);
@@ -789,10 +806,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
         output.WriteRawTag(128, 4);
         output.WriteInt64(AllowProximaLiveLatency);
       }
-      if (PlaybackRate != 0F) {
-        output.WriteRawTag(237, 17);
-        output.WriteFloat(PlaybackRate);
-      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -836,8 +849,11 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (HasVisibility) {
         size += 2 + pb::CodedOutputStream.ComputeInt64Size(Visibility);
       }
-      if (TimeSinceLastRequestMs != 0L) {
-        size += 2 + pb::CodedOutputStream.ComputeInt64Size(TimeSinceLastRequestMs);
+      if (PlaybackRate != 0F) {
+        size += 2 + 4;
+      }
+      if (HasElapsedWallTimeMs) {
+        size += 2 + pb::CodedOutputStream.ComputeInt64Size(ElapsedWallTimeMs);
       }
       if (mediaCapabilities_ != null) {
         size += 2 + pb::CodedOutputStream.ComputeMessageSize(MediaCapabilities);
@@ -871,9 +887,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       }
       if (AllowProximaLiveLatency != 0L) {
         size += 2 + pb::CodedOutputStream.ComputeInt64Size(AllowProximaLiveLatency);
-      }
-      if (PlaybackRate != 0F) {
-        size += 2 + 4;
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -920,8 +933,11 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       if (other.HasVisibility) {
         Visibility = other.Visibility;
       }
-      if (other.TimeSinceLastRequestMs != 0L) {
-        TimeSinceLastRequestMs = other.TimeSinceLastRequestMs;
+      if (other.PlaybackRate != 0F) {
+        PlaybackRate = other.PlaybackRate;
+      }
+      if (other.HasElapsedWallTimeMs) {
+        ElapsedWallTimeMs = other.ElapsedWallTimeMs;
       }
       if (other.mediaCapabilities_ != null) {
         if (mediaCapabilities_ == null) {
@@ -958,9 +974,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
       }
       if (other.AllowProximaLiveLatency != 0L) {
         AllowProximaLiveLatency = other.AllowProximaLiveLatency;
-      }
-      if (other.PlaybackRate != 0F) {
-        PlaybackRate = other.PlaybackRate;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -1025,8 +1038,12 @@ namespace Grayjay.ClientServer.Sabr.Proto {
             Visibility = input.ReadInt64();
             break;
           }
+          case 285: {
+            PlaybackRate = input.ReadFloat();
+            break;
+          }
           case 288: {
-            TimeSinceLastRequestMs = input.ReadInt64();
+            ElapsedWallTimeMs = input.ReadInt64();
             break;
           }
           case 306: {
@@ -1074,10 +1091,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
           }
           case 512: {
             AllowProximaLiveLatency = input.ReadInt64();
-            break;
-          }
-          case 2285: {
-            PlaybackRate = input.ReadFloat();
             break;
           }
         }
@@ -1143,8 +1156,12 @@ namespace Grayjay.ClientServer.Sabr.Proto {
             Visibility = input.ReadInt64();
             break;
           }
+          case 285: {
+            PlaybackRate = input.ReadFloat();
+            break;
+          }
           case 288: {
-            TimeSinceLastRequestMs = input.ReadInt64();
+            ElapsedWallTimeMs = input.ReadInt64();
             break;
           }
           case 306: {
@@ -1192,10 +1209,6 @@ namespace Grayjay.ClientServer.Sabr.Proto {
           }
           case 512: {
             AllowProximaLiveLatency = input.ReadInt64();
-            break;
-          }
-          case 2285: {
-            PlaybackRate = input.ReadFloat();
             break;
           }
         }

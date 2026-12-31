@@ -36,17 +36,18 @@ namespace Grayjay.Desktop.CEF
 
         public async Task<IWindow> CreateWindowAsync(string url, string title, int preferredWidth, int preferredHeight, int minimumWidth, int minimumHeight, Func<IWindow, Task> beforeLoad = null)
         {
-            var window = await _cef.CreateWindowAsync(
-                url: "about:blank",
-                minimumWidth: minimumWidth,
-                minimumHeight: minimumHeight,
-                preferredWidth: preferredWidth,
-                preferredHeight: preferredHeight,
-                title: title,
-                iconPath: Utilities.FindFile("grayjay.png"),
-                bridgeEnabled: _linuxCdm != null,
-                bridgeRpcHandler: _linuxCdm != null ? _linuxCdm.HandleAsync : null
-            );
+            var window = await _cef.CreateWindowAsync(new WindowCreateOptions
+            {
+                Url = "about:blank",
+                MinimumWidth = minimumWidth,
+                MinimumHeight = minimumHeight,
+                PreferredWidth = preferredWidth,
+                PreferredHeight = preferredHeight,
+                Title = title,
+                IconPath = Utilities.FindFile("grayjay.png"),
+                BridgeEnabled = _linuxCdm != null,
+                BridgeRpcHandler = _linuxCdm != null ? _linuxCdm.HandleAsync : null
+            });
             _linuxCdm?.AttachWindow(window, warm: false);
 
             var windowResult = new Window(window);
@@ -123,18 +124,16 @@ namespace Grayjay.Desktop.CEF
         {
             //userAgent = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
             //double scale = 1.25;
-            var window = await _cef.CreateWindowAsync(
-                url: "about:blank", 
-                minimumWidth: 385, 
-                minimumHeight: 833, 
-                preferredWidth: useMobileEmulation ? 385 : 1024, 
-                preferredHeight: useMobileEmulation ? 833 : 800, 
-                //title: title, 
-                //iconPath: Utilities.FindFile("grayjay.png"), 
-                developerToolsEnabled: true,
-                modifyRequests: true,
-                //resizable: false,
-                requestModifier: (window, req) =>
+            var window = await _cef.CreateWindowAsync(new WindowCreateOptions
+            {
+                Url = "about:blank",
+                MinimumWidth = 385,
+                MinimumHeight = 833,
+                PreferredWidth = useMobileEmulation ? 385 : 1024,
+                PreferredHeight = useMobileEmulation ? 833 : 800,
+                DeveloperToolsEnabled = true,
+                ModifyRequests = true,
+                RequestModifier = (window, req) =>
                 {
                     /*foreach (var header in req.Headers.ToList())
                     {
@@ -153,7 +152,8 @@ namespace Grayjay.Desktop.CEF
                         Headers = req.Headers
                     });
                     return req;
-                }, cancellationToken: cancellationToken);
+                }
+            }, cancellationToken: cancellationToken);
             await window.SetDevelopmentToolsEnabledAsync(true);
             if (true)
             {

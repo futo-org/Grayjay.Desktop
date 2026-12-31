@@ -101,6 +101,7 @@ export interface SourceSelected {
     thumbnailUrl: string;
     isLive: boolean;
     shouldResume?: boolean;
+    playWhenReady?: boolean;
     time?: Duration;
 }
 
@@ -117,6 +118,9 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     let position: Duration | undefined = undefined;
     let errorCounter: number = 0;
     let licenseConflictReloaded = false;
+    let attestationReloaded = false;
+    let freshClientForUrl: string | undefined;
+    let preserveUmpSelection = false;
     const video = useVideo();
     const focus = useFocus()!;
     const casting = useCasting()!;
@@ -143,21 +147,25 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     const currentVideoUrl$ = createMemo(() => {
         return currentVideo$()?.backendUrl ?? currentVideo$()?.url;
     });
+    const requestedUrls = new WeakMap<IPlatformVideoDetails, string>();
     const [videoLoaded$, videoLoadedResource] = createResourceDefault(() => currentVideoUrl$(), async (url) => {
         if (!url || !url.length) {
             console.info("set video", {url});
             return undefined;
         }
 
-        const preloaded = video?.actions.takePreloadedVideoLoad(url);
+        const freshClient = freshClientForUrl === url;
+        if (freshClient) freshClientForUrl = undefined;
+        const preloaded = freshClient ? undefined : video?.actions.takePreloadedVideoLoad(url);
         try {
             return await UIOverlay.catchDialogExceptions(async ()=>{
-                const result = preloaded ?? await DetailsBackend.videoLoad(url);
+                const result = preloaded ?? await DetailsBackend.videoLoad(url, undefined, freshClient);
                 if (result.superseded) {
                     // A newer load or a close owns the view now.
                     return undefined;
                 }
                 setVideoLocal(result?.local);
+                if (result?.video) requestedUrls.set(result.video, url);
                 console.info("set video", { url, video: result?.video, local: result?.local });
                 return result?.video;
             }, ()=>{
@@ -180,7 +188,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     }, { defer: true }));
 
     const [commentsPager$] = createResource<Pager<RefItem<ISerializedComment>>>(() => videoLoaded$(), async (videoLoaded: any) => (!videoLoaded) ? undefined : await DetailsBackend.commentsPager());
-    const [videoChapters$, videoChaptersResource] = createResourceDefault(()=> currentVideo$()?.url, async (url)=>{
+    const [videoChapters$, videoChaptersResource] = createResourceDefault(()=> videoLoaded$()?.url, async (url)=>{
         const result = (!url) ? undefined : (await DetailsBackend.getVideoChapters(url));
         console.log("Video chapters:", result);
         return result;
@@ -204,6 +212,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
 
     const [videoSource$, setVideoSource] = createSignal<SourceSelected>();
+    const [fallbackSources$, setFallbackSources] = createSignal<IPlatformVideoDetails["video"]>();
+    createEffect(on(videoLoaded$, () => setFallbackSources(undefined)));
     const [videoQuality$, setVideoQuality] = createSignal<number>(-1);
     const [playerQuality$, setPlayerQuality] = createSignal<number>(-1);
     const [umpVideoFormats$, setUmpVideoFormats] = createSignal<UmpFormatInfo[]>([]);
@@ -252,8 +262,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     createEffect(on(videoSourceKey$, () => {
         setUmpVideoFormats([]);
         setUmpAudioFormats([]);
-        setUmpVideoKey(undefined);
-        setUmpAudioKey(undefined);
+        if (!preserveUmpSelection) {
+            setUmpVideoKey(undefined);
+            setUmpAudioKey(undefined);
+        } else if (videoSource$()?.url) preserveUmpSelection = false;
         setUmpActiveVideo(undefined);
         setUmpActiveAudio(undefined);
         setDashTracks({ representations: [], audioTracks: [] });
@@ -279,6 +291,11 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         console.info("Reset error counter because video source changed", { url, errorCounter });
         errorCounter = 0;
         licenseConflictReloaded = false;
+        attestationReloaded = false;
+        freshClientForUrl = undefined;
+        preserveUmpSelection = false;
+        setUmpVideoKey(undefined);
+        setUmpAudioKey(undefined);
         // A reload resumes at this position, so it must not carry over from the previous video.
         position = undefined;
     }));
@@ -309,10 +326,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return videoLocal$()?.subtitleSources as any[] ?? [];
     });
     const videoSources$ = createMemo(() => {
-        return videoLoaded$()?.video?.videoSources as any[] ?? [];
+        return (fallbackSources$() ?? videoLoaded$()?.video)?.videoSources as any[] ?? [];
     });
     const audioSources$ = createMemo(() => {
-        return videoLoaded$()?.video?.audioSources as any[] ?? [];
+        return (fallbackSources$() ?? videoLoaded$()?.video)?.audioSources as any[] ?? [];
     });
     const SUBTITLE_LANGUAGE_KEY = "subtitleLanguage";
     const getPreferredSubtitleLanguage = (): string | undefined => {
@@ -466,12 +483,23 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         console.info("Error counter", { errorCounter });
 
         const reloadMedia = () => {
-            video?.actions.setStartTime(position);
+            if (kind === "ump-attestation") {
+                freshClientForUrl = currentVideoUrl$();
+                preserveUmpSelection = true;
+            }
+            const resumePosition = kind === "ump-attestation" ? videoPlayerViewHandle$()?.getPosition() ?? position : position;
+            video?.actions.setStartTime(resumePosition);
             videoLoadedResource.mutate(undefined);
             videoLoadedResource.refetch();
         };
 
-        if (reloadable && kind === "drm-license") {
+        if (kind === "ump-attestation") {
+            if (!attestationReloaded) {
+                attestationReloaded = true;
+                reloadMedia();
+                return;
+            }
+        } else if (reloadable && kind === "drm-license") {
             // Once per video: errorCounter resets when the unencrypted lead plays, so a lasting 409 would loop.
             if (!licenseConflictReloaded) {
                 licenseConflictReloaded = true;
@@ -487,7 +515,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
 
         const nvi = nextVideoIndex();
         const isDrmError = kind === "drm-license" || kind === "drm" || kind === "drm-unsupported";
-        const stopAndAsk = nvi === undefined || isDrmError;
+        const stopAndAsk = kind === "dash-decode" || kind === "network" || nvi === undefined || isDrmError || kind === "ump-attestation";
         if (stopAndAsk) {
             console.error("Playback error: " + error, { errorCounter, kind });
             exitFullscreen();
@@ -516,6 +544,8 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                 message = "The license server refused playback. Reload to try again?";
             } else if (kind === "drm") {
                 message = "DRM playback failed. Reload to try again?";
+            } else if (kind === "network") {
+                message = "The connection was lost, do you want to reload?";
             }
             setTimeout(() => {
                 if (videoSource$() !== erroredSource) {
@@ -629,12 +659,12 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     });
     let lastProgressUrl: string = "";
     let lastProgressPosition = 0;
-    function handleVideoProgress(progress: number) {
+    function handleVideoProgress(progress: number, startsAtBeginning: boolean) {
         if (isScrubbing) {
             return;
         }
         
-        const currentUrl = currentVideo$()?.url;
+        const currentUrl = url$();
         if(currentUrl) {
             let delta = 0;
             if(lastProgressUrl == currentUrl) {
@@ -644,7 +674,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
             }
             lastProgressUrl = currentUrl;
             lastProgressPosition = progress;
-            DetailsBackend.watchProgress(currentUrl, progress);
+            DetailsBackend.watchProgress(currentUrl, progress, startsAtBeginning);
         }
     }
 
@@ -764,7 +794,10 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return queueLength !== undefined && queueLength > 1 ? true : false;
     });
 
-    const videoLoadedIsValid$ = createMemo(() => videoLoaded$()?.url === currentVideo$()?.url);
+    const videoLoadedIsValid$ = createMemo(() => {
+        const loaded = videoLoaded$();
+        return (loaded ? requestedUrls.get(loaded) : undefined) === currentVideoUrl$();
+    });
     const recommendationsVisible$ = createMemo(() => videoLoadedIsValid$() && recomPager$.state == "ready" && recomPager$()?.data && recomPager$()?.data.length);   
     const hasLiveChat$ = createMemo(() => {
         return videoLoaded$()?.isLive === true || videoLoaded$()?.isVOD === true;
@@ -805,12 +838,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
         return { width, height };
     });
 
-    const theatrePinned = createMemo(() => video?.theatrePinned() && focus?.isControllerMode() === true);
-    createEffect(on(() => focus.isControllerMode(), (src) => {
-        if (src === true && video?.theatrePinned?.()) {
-            video?.actions?.setTheatrePinned(false);
-        }
-    }));
+    const theatrePinned = createMemo(() => video?.theatrePinned() && !focus.isControllerMode());
     const minimumMaximumHeight = createMemo(() => {
         var newMinimumMaximum;
         if (mode() === VideoMode.Theatre) {
@@ -1214,7 +1242,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                     const originalSource = videoSource$();
                                     setVideoSource({
                                         url: videoObj?.url,
-                                        video: videoObj?.video.videoSources.indexOf(x),
+                                        video: videoSources$().indexOf(x),
                                         videoIsLocal: false,
                                         audio: originalSource?.audio,
                                         audioIsLocal: originalSource?.audioIsLocal,
@@ -1395,7 +1423,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                                         url: videoObj?.url,
                                         video: originalSource?.video,
                                         videoIsLocal: originalSource?.videoIsLocal,
-                                        audio: videoObj?.video.audioSources.indexOf(x),
+                                        audio: audioSources$().indexOf(x),
                                         audioIsLocal: false,
                                         subtitle: originalSource?.subtitle,
                                         subtitleIsLocal: originalSource?.subtitleIsLocal,
@@ -1597,11 +1625,11 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
     const isThumbnailValid$ = createMemo(() => author$()?.thumbnail && author$()?.thumbnail.length);
     const [resumePosition$] = createResourceDefault(createMemo(() => {
         return { 
-            currentVideo: currentVideo$(),
+            url: url$(),
             videoLoadedIsValid: videoLoadedIsValid$() 
         };
     }), async (obj) => {
-        const url = obj.currentVideo?.url;
+        const url = obj.url;
         return obj.videoLoadedIsValid && url ? Duration.fromMillis(await HistoryBackend.getHistoricalPosition(url) * 1000) : undefined;
     });
 
@@ -1803,7 +1831,7 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                     <div style="height: 100%;" ref={videoContainer}>
                         <VideoPlayerView ref={setVideoPlayerContainerRef}
                             video={videoLoaded$()}
-                            chapters={((!isMinimized()) ? videoChapters$() : undefined) ?? undefined}
+                            chapters={!isMinimized() && videoLoadedIsValid$() && videoChapters$.state === "ready" ? videoChapters$() : undefined}
                             eventMoved={eventMoved}
                             eventRestart={eventRestart}
                             resumePosition={resumePosition$()}
@@ -1861,6 +1889,12 @@ const VideoDetailView: Component<VideoDetailsProps> = (props) => {
                             onFullscreenChange={handleFullscreenChange}
                             onEnded={handleEnded}
                             onError={handleError}
+                            onFallbackSource={(sources, source) => batch(() => {
+                                setDashAudioTrackKey(undefined);
+                                setUmpAudioKey(undefined);
+                                setFallbackSources(sources);
+                                setVideoSource(source);
+                            })}
                             onPreviousVideo={() => {
                                 const currentIndex = video?.index();
                                 if (currentIndex === undefined) {

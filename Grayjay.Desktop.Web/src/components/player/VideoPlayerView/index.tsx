@@ -1,9 +1,11 @@
 import { Accessor, Component, ErrorBoundary, JSX, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import styles from './index.module.css';
-import PlayerControlsView from '../PlayerControlsView';
+import PlayerControlsView, { LiveOffset } from '../PlayerControlsView';
 import { Duration } from 'luxon';
 import { SourceSelected } from '../../contentDetails/VideoDetailView';
 import { DetailsBackend, ISourceDrm } from '../../../backend/DetailsBackend';
+import { SourceFallbackRecovery } from './sourceFallback';
+import { ConnectionRecovery, ConnectionRetry } from './connectionRecovery';
 import { CastConnectionState, useCasting } from '../../../contexts/Casting';
 import { CastingBackend } from '../../../backend/CastingBackend';
 import { Event0 } from "../../../utility/Event";
@@ -14,7 +16,7 @@ import { DashAudioTrack, DashTrackSelection, DashVideoRepresentation, describeAu
 import { ChapterType, IChapter } from '../../../backend/models/contentDetails/IChapter';
 import { IPlatformVideoDetails } from '../../../backend/models/contentDetails/IPlatformVideoDetails';
 import CircleLoader from '../../basics/loaders/CircleLoader';
-import { formatDuration, getDefaultPlaybackSpeed, uuidv4 } from '../../../utility';
+import { formatDuration, getConnectivityLossRestartLimitMs, getDefaultPlaybackSpeed, uuidv4 } from '../../../utility';
 import { LoaderGame, LoaderGameHandle } from '../../LoaderGame';
 import StateWebsocket from '../../../state/StateWebsocket';
 import Globals from '../../../globals';
@@ -47,12 +49,16 @@ const stringifyDashError = (error: unknown): string => {
     }
 };
 
-export type PlaybackErrorKind = "drm-license" | "drm" | "drm-unsupported" | "generic";
+export type PlaybackErrorKind = "dash-decode" | "ump-attestation" | "drm-license" | "drm" | "drm-unsupported" | "network" | "generic";
+
+const UMP_LIVE_DELAY_S = 15;
 
 type DashErrorPayload = {
     code?: number;
     data?: {
         responseCode?: number;
+        request?: { url?: string };
+        response?: { status?: number };
     };
 };
 
@@ -77,9 +83,10 @@ interface VideoProps {
     onSettingsDialog?: (event: HTMLElement|undefined) => void;
     onFullscreenChange?: (isFullscreen: boolean) => void;
     onToggleSubtitles?: () => void;
-    onProgress?: (progress: number) => void;
+    onProgress?: (progress: number, startsAtBeginning: boolean) => void;
     onEnded?: () => void;
     onError?: (message: string, fatal: boolean, kind: PlaybackErrorKind, reloadable?: boolean) => void;
+    onFallbackSource?: (sources: IPlatformVideoDetails["video"], source: SourceSelected) => void;
     onPositionChanged?: (time: Duration) => void;
     onIncreasePlaybackSpeed?: () => void;
     onDecreasePlaybackSpeed?: () => void;
@@ -116,6 +123,7 @@ export type VideoPlayerViewHandle = {
     toggleMute: () => void;
     toggleFullscreen: () => void;
     seek(time: Duration): Promise<void>;
+    getPosition(): Duration | undefined;
 };
 
 function absoluteUrl(relativeUrl: string): string {
@@ -148,6 +156,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     const [isCasting, setIsCasting] = createSignal(casting?.activeDevice.device() ? true : false);
     const [isAudioOnly, setIsAudioOnly] = createSignal(false);
     const [isLoading, setIsLoading] = createSignal(true);
+    const [isWaitingForConnection, setIsWaitingForConnection] = createSignal(false);
     const [protectedPlaybackMessage, setProtectedPlaybackMessage] = createSignal<string>();
     const [resumePositionVisible, setResumePositionVisible] = createSignal(false);
     const [endControlsVisible$, setEndControlsVisible] = createSignal(false);
@@ -162,6 +171,19 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     let keySystemCheckId = 0;
     let loader: LoaderGameHandle | undefined;
     let currentTag = uuidv4();
+    const fallbackRecovery = new SourceFallbackRecovery();
+    let nextFallbackSource: SourceSelected | undefined;
+    let hasFallbackSource = false;
+    let playWhenReady = true;
+    const connectionRecovery = new ConnectionRecovery({
+        shouldPlay: () => playWhenReady && !(videoElement?.paused && videoElement.readyState > 0),
+        isStalled: () => (videoElement?.readyState ?? 0) < HTMLMediaElement.HAVE_FUTURE_DATA,
+        onWaiting: setIsWaitingForConnection,
+        onExpired: error => {
+            pause();
+            handlePlaybackError(error, true, "network");
+        }
+    });
     let setupCancellation: AbortController | undefined;
     let helperCleanup: (() => void) | undefined;
 
@@ -244,11 +266,11 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     const minPositionDelta = 1000;
     createEffect(() =>{
         const currentPosition = position().toMillis();
-        if(Math.abs(currentPosition - lastPositionMonitored) > minPositionDelta) {
+        if(untrack(duration).toMillis() !== 0 && Math.abs(currentPosition - lastPositionMonitored) > minPositionDelta) {
             lastPositionMonitored = currentPosition;
             
             if(props.onProgress)
-                props.onProgress(currentPosition);
+                props.onProgress(currentPosition, hlsPlayer?.latestLevelDetails?.startSN === 0);
         }
     });
 
@@ -333,6 +355,11 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const changeSourceToSetSource = async (source: SourceSelected | undefined) => {
+        if (!source || source !== nextFallbackSource) fallbackRecovery.reset();
+        nextFallbackSource = undefined;
+        hasFallbackSource = false;
+        playWhenReady = source?.playWhenReady ?? true;
+        void getConnectivityLossRestartLimitMs().then(limitMs => connectionRecovery.limitMs = limitMs);
         const selectionTag = uuidv4();
         currentTag = selectionTag;
         setupCancellation?.abort();
@@ -383,6 +410,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             throw error;
         }
         if (currentTag !== selectionTag) return;
+        hasFallbackSource = descriptor.hasFallbackSource === true;
         console.log("Direct url", descriptor.url, descriptor.type);
 
         console.info("change source because changeSourceToSetSource call");
@@ -415,6 +443,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     createEffect(on(isCasting, async (isCurrentlyCasting) => {
+        fallbackRecovery.reset();
         if (casting && isCurrentlyCasting) {
             console.info("start casting because isCasting change");
             changeSource(undefined);
@@ -570,6 +599,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const pause = () => {
+        playWhenReady = false;
         if (dashPlayer) {
             dashPlayer.pause();
         } else {
@@ -620,6 +650,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             // After a fatal error, stay stopped until the source is reloaded.
             return;
         }
+        playWhenReady = true;
         if (dashPlayer) {
             dashPlayer.play();
         } else {
@@ -658,6 +689,65 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         return isFinite(start) && isFinite(end) && end > start ? { start, end } : undefined;
     };
 
+    const getLiveOffset = (): LiveOffset | undefined => {
+        if (!props.source?.isLive || !videoElement?.readyState || isCasting())
+            return undefined;
+        let behindS: number | undefined;
+        let delayS = UMP_LIVE_DELAY_S;
+        if (umpPlayer?.liveEdgeS !== undefined) {
+            behindS = umpPlayer.liveEdgeS - videoElement.currentTime;
+        } else if (hlsPlayer) {
+            if (hlsPlayer.liveSyncPosition !== null) behindS = hlsPlayer.liveSyncPosition - videoElement.currentTime;
+            delayS = hlsPlayer.targetLatency ?? 0;
+        } else if (dashPlayer?.isReady()) {
+            delayS = dashPlayer.getTargetLiveDelay();
+            behindS = dashPlayer.getCurrentLiveLatency() - delayS;
+        }
+        return behindS !== undefined && isFinite(behindS) ? { behindMs: behindS * 1000, minBehindMs: Math.max(5, delayS / 2) * 1000 } : undefined;
+    };
+
+    const [liveOffset, setLiveOffset] = createSignal<LiveOffset>();
+    const updateLiveOffset = () => setLiveOffset(getLiveOffset());
+    createEffect(() => {
+        position();
+        untrack(updateLiveOffset);
+    });
+    createEffect(() => {
+        if (!props.source?.isLive || isCasting()) return;
+        let stalledS = 0;
+        const timer = setInterval(() => {
+            updateLiveOffset();
+            const isStalled = umpPlayer && videoElement && !videoElement.paused && !isWaitingForConnection()
+                && videoElement.readyState > 0 && videoElement.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+            stalledS = isStalled ? stalledS + 1 : 0;
+            if (stalledS > 0 && stalledS % 30 === 0) void checkLiveEnded();
+        }, 1000);
+        onCleanup(() => {
+            clearInterval(timer);
+            setLiveOffset(undefined);
+        });
+    });
+
+    const checkLiveEnded = async () => {
+        const source = props.source;
+        const url = props.video?.url;
+        if (!url || !await DetailsBackend.hasLiveEnded(url).catch(() => false)) return;
+        if (source !== props.source || isCasting() || !videoElement || videoElement.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        videoElement.pause();
+        props.onEnded?.();
+        setEndControlsVisible(true);
+    };
+
+    const goLive = () => {
+        const offset = getLiveOffset();
+        if (!offset || !videoElement) return;
+        clearLiveChatOnSeek();
+        if (dashPlayer) dashPlayer.seekToOriginalLive();
+        else videoElement.currentTime += offset.behindMs / 1000;
+        play();
+        updateLiveOffset();
+    };
+
     const seekLocal = (time: Duration) => {
         const seconds = time.as('seconds') + (umpLiveWindow()?.start ?? 0);
         if (dashPlayer) {
@@ -676,7 +766,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         if (shouldSetCurrentPosition && (props.source?.isLive ?? false) === false) {
             seekLocal(getResumePosition(shouldResume, startTime));
         }
-        play();
+        if (playWhenReady) play();
+        else pause();
         setPlaybackSpeed(props.playbackSpeed ?? 1.0);
     };
 
@@ -693,14 +784,48 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         props.onVolumeChanged?.(volume);
     };
 
-    const onError = (error: string, fatal: boolean, kind: PlaybackErrorKind = "generic", reloadable?: boolean) => {
+    const onError = (error: string, fatal: boolean, kind: PlaybackErrorKind = "generic", reloadable?: boolean, retry?: ConnectionRetry) => {
+        const source = props.source;
+        const tag = currentTag;
+        const isCurrent = () => currentTag === tag && props.source === source && !isCasting() && !DetailsBackend.isNewestVideoLoadPending();
+        const fail = () => {
+            if (retry && isCurrent()) {
+                setIsLoading(false);
+                connectionRecovery.lost(error, retry);
+            } else
+                handlePlaybackError(error, fatal, kind, reloadable);
+        };
+        if (fatal && source && hasFallbackSource && !(retry && (connectionRecovery.active || !navigator.onLine)) && props.onFallbackSource && isCurrent()) {
+            const recovering = fallbackRecovery.tryRecover(
+                () => DetailsBackend.sourceFallback(source.url, source.video, source.audio, source.videoIsLocal, source.audioIsLocal),
+                result => {
+                    if (!isCurrent()) return;
+                    const replacement: SourceSelected = {
+                        ...source, video: result.videoIndex, audio: result.audioIndex,
+                        videoIsLocal: false, audioIsLocal: false, shouldResume: true,
+                        time: undefined, playWhenReady
+                    };
+                    nextFallbackSource = replacement;
+                    props.onFallbackSource!(result.sources, replacement);
+                },
+                () => { if (isCurrent()) fail(); }
+            );
+            if (recovering) {
+                setIsLoading(true);
+                return;
+            }
+        }
+        fail();
+    };
+
+    const handlePlaybackError = (error: string, fatal: boolean, kind: PlaybackErrorKind, reloadable?: boolean) => {
         props.onError?.(error, fatal, kind, reloadable);
         if (fatal) {
             setIsLoading(false);
             setProtectedPlaybackMessage(undefined);
             setLoaderGameVisible(undefined);
             setIsPlaying(false);
-            if (kind !== "generic") {
+            if (kind !== "generic" && kind !== "dash-decode" && kind !== "network") {
                 // Stop at a DRM error instead of playing the unencrypted lead under the dialog.
                 stoppedByDrmError = true;
                 pause();
@@ -842,7 +967,6 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
     };
 
     const changeSource = (sourceUrl?: string, mediaType?: string, shouldResume?: boolean, startTime?: Duration, drm?: ISourceDrm, helper = false) => {
-        //TODO: Implement playWhenReady ?
         console.info("changeSource", {sourceUrl, mediaType, shouldResume, startTime, drm});
 
         const drmKey = drm ? `${drm.licenseUrl}|${drm.certificateUrl ?? ""}` : undefined;
@@ -867,6 +991,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
             shouldResume = true;
         }
 
+        connectionRecovery.reset();
         setIsAudioOnly(false);
         setIsPlaying(false);
         stoppedByDrmError = false;
@@ -1200,6 +1325,25 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     console.error("DashJS ERROR", data);
                     const dashError = data.error as DashErrorPayload | undefined;
                     const code = dashError?.code;
+                    if (code === MediaError.MEDIA_ERR_DECODE) {
+                        if (dashPlayer !== trackSelectionPlayer || isCasting()) return;
+                        return handlePlaybackError(`DashJS Error: ${stringifyDashError(data.error)}`, true, "dash-decode");
+                    }
+                    const connectionErrorCodes: number[] = [
+                        dashjs.MediaPlayer.errors.DOWNLOAD_ERROR_ID_MANIFEST_CODE,
+                        dashjs.MediaPlayer.errors.DOWNLOAD_ERROR_ID_INITIALIZATION_CODE,
+                        dashjs.MediaPlayer.errors.DOWNLOAD_ERROR_ID_CONTENT_CODE,
+                        dashjs.MediaPlayer.errors.DOWNLOAD_ERROR_ID_SIDX_CODE
+                    ];
+                    const failedUrl = dashError?.data?.request?.url;
+                    if (code !== undefined && connectionErrorCodes.includes(code) && dashError?.data?.response?.status === 0 && failedUrl) {
+                        onError(`DashJS Error: ${stringifyDashError(data.error)}`, true, "network", false, helper ? undefined : {
+                            run: () => retryDash(failedUrl), whenStalled: true
+                        });
+                        return;
+                    }
+                    if (connectionRecovery.active && (code === dashjs.MediaPlayer.errors.URL_RESOLUTION_FAILED_GENERIC_ERROR_CODE || code === dashjs.MediaPlayer.errors.MANIFEST_LOADER_LOADING_FAILURE_ERROR_CODE))
+                        return;
                     const responseCode = dashError?.data?.responseCode;
                     const statusSuffix = responseCode !== undefined ? ` (license server status ${responseCode})` : "";
                     // A 409 means the license URL is from before a reload of this video, so reloading fetches a current one.
@@ -1213,6 +1357,27 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 });
 
                 const trackSelectionPlayer = dashPlayer;
+                const manifestUrl = new URL(sourceUrl, window.location.href).href;
+                const retryDash = async (failedUrl: string) => {
+                    const probe = new AbortController();
+                    const timeout = setTimeout(() => probe.abort(), 10_000);
+                    try {
+                        await fetch(failedUrl, { signal: probe.signal });
+                    } catch (e) {
+                        if (dashPlayer === trackSelectionPlayer && connectionRecovery.active)
+                            connectionRecovery.lost(`DashJS Error: ${String(e)}`, { run: () => retryDash(failedUrl), whenStalled: true });
+                        return;
+                    } finally {
+                        clearTimeout(timeout);
+                        probe.abort();
+                    }
+                    if (dashPlayer !== trackSelectionPlayer || !connectionRecovery.active || !playWhenReady)
+                        return;
+                    const resumeS = videoElement?.readyState ? videoElement.currentTime : getResumePosition(shouldResume, startTime).as('seconds');
+                    connectionRecovery.reset();
+                    trackSelectionPlayer.setAutoPlay(true);
+                    trackSelectionPlayer.attachSource(manifestUrl, props.source?.isLive ? undefined : resumeS);
+                };
                 dashPlayer.setCustomInitialTrackSelectionFunction((tracks: dashjs.MediaInfo[]) => {
                     if (tracks[0]?.type !== 'audio') {
                         return pickDefaultTracks(tracks);
@@ -1234,7 +1399,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 }
 
                 // dash.js 5.2 CMCD parses every response URL with new URL(), which throws on a relative manifest URL.
-                dashPlayer.initialize(videoElement, new URL(sourceUrl, window.location.href).href, true, getResumePosition(shouldResume, startTime)?.as('seconds') ?? 0);
+                dashPlayer.initialize(videoElement, manifestUrl, playWhenReady, getResumePosition(shouldResume, startTime)?.as('seconds') ?? 0);
 
                 setSideLoadedSubtitle(drm?.subtitleUrl);
             } else if ((mediaType === 'application/vnd.apple.mpegurl' || mediaType === 'application/x-mpegURL') && Hls.isSupported()) {
@@ -1262,6 +1427,8 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                     }
         
                     const currentTime = videoElement?.currentTime ?? 0;
+                    if (props.source?.isLive && videoElement && isFinite(videoElement.duration))
+                        setDuration(Duration.fromMillis(videoElement.duration * 1000));
                     setPosition(Duration.fromMillis(currentTime * 1000));
 
                     if (videoElement && videoElement.buffered) {
@@ -1360,9 +1527,27 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
 
                 hlsPlayer.on(Hls.Events.ERROR, function(eventName, data) {
                     console.error("HLS player error", data);
+                    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && /Load(Error|TimeOut)$/.test(data.details) && !data.response?.code) {
+                        const player = hlsPlayer;
+                        const message = `HLS Error: ${JSON.stringify({ details: data.details, error: data.error })}`;
+                        if (!data.fatal) {
+                            if (!isCasting()) connectionRecovery.lost(message);
+                            return;
+                        }
+                        onError(message, true, "network", false, {
+                            run: () => {
+                                if (!player || player !== hlsPlayer) return;
+                                if (!player.levels?.length) player.loadSource(sourceUrl);
+                                else if (videoElement?.readyState) player.startLoad(videoElement.currentTime, true);
+                                else player.startLoad(-1);
+                            }
+                        });
+                        return;
+                    }
                     const licenseConflict = data.details === Hls.ErrorDetails.KEY_SYSTEM_LICENSE_REQUEST_FAILED && data.response?.code === 409;
                     onError(`HLS Error: ${JSON.stringify({ details: data.details, error: data.error })}`, data.fatal, classifyHlsError(data), licenseConflict);
                 });
+                hlsPlayer.on(Hls.Events.FRAG_LOADED, () => connectionRecovery.reset());
                 hlsPlayer.loadSource(sourceUrl);
                 hlsPlayer.attachMedia(videoElement);
             } else {
@@ -1447,7 +1632,9 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
 
                 if (mediaType === 'application/vnd.yt-ump') {
                     const player = new UmpPlayer(videoElement, sourceUrl, {
-                        onError: (message, fatal, kind) => onError(message, fatal, "generic", kind === "reload" || kind === "blocked"),
+                        onError: (message, fatal, kind) => onError(message, fatal, kind === "attestation" ? "ump-attestation" : "generic", kind === "reload" || kind === "blocked"),
+                        onConnectionLost: () => { if (!isCasting()) connectionRecovery.lost("Connection lost"); },
+                        onConnectionRestored: () => connectionRecovery.reset(),
                         onCueEnter: (id, text) => {
                             const subtitle = document.createElement("div");
                             subtitle.textContent = cueText(text);
@@ -1566,11 +1753,14 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
         props.onReady?.({
             toggleFullscreen: toggleFullscreen,
             toggleMute: toggleVolume,
-            seek
+            seek,
+            getPosition: () => videoElement && Number.isFinite(videoElement.currentTime)
+                ? Duration.fromMillis(videoElement.currentTime * 1000) : undefined
         });
     });
 
     onCleanup(async () => {
+        fallbackRecovery.reset();
         currentTag = uuidv4();
         setupCancellation?.abort();
         changeSource(undefined, undefined, undefined);
@@ -1598,7 +1788,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 await CastingBackend.mediaResume();
             }
         } else {
-            if (paused() || ended()) {
+            if (!isWaitingForConnection() && (paused() || ended())) {
                 play();
             } else {
                 pause();
@@ -1814,7 +2004,7 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                         props.onSetScrubbing?.(scrubbing);
                     }}
                     onSetPosition={seek}
-                    isPlaying={isPlaying()}
+                    isPlaying={isPlaying() || isWaitingForConnection()}
                     onSetVolume={(v) => setVolume(v)}
                     onToggleSubtitles={props.onToggleSubtitles}
                     onIncreasePlaybackSpeed={props.onIncreasePlaybackSpeed}
@@ -1859,6 +2049,9 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                             void seek(Duration.fromMillis(Math.max(0, position().milliseconds - 1000 / (frameRate ?? 24))));
                     }}
                     isLive={props.source?.isLive}
+                    liveOffset={liveOffset()}
+                    isWaitingForConnection={isWaitingForConnection()}
+                    onGoLive={goLive}
                     volume={currentVolume$()}
                     handlePause={togglePlay}
                     handleToggleVolume={toggleVolume}
@@ -1888,6 +2081,13 @@ const VideoPlayerView: Component<VideoProps> = (props) => {
                 <Show when={props.loaderUI}>
                     {props.loaderUI}
                 </Show>
+            </Show>
+
+            <Show when={isWaitingForConnection() && !isLoading() && !isCasting()}>
+                <div class={styles.loader} style={{ "pointer-events": "none" }}>
+                    <CircleLoader />
+                    <div class={styles.protectedPlaybackStatus} role="status">Waiting for connection...</div>
+                </div>
             </Show>
 
             <Show when={props.resumePosition && resumePositionVisible()}>

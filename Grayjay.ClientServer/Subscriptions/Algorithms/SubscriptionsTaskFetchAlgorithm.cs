@@ -189,7 +189,19 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                         {
                             foreach (var task in providedTasks)
                             {
-                                taskResults.Add(new SubscriptionTaskResult(task, null, new InvalidOperationException("No data received from exchange")));
+                                Logger.i(nameof(StateSubscriptions), $"Channel {task.Sub.Channel.Name} received no data from exchange, substituting with cache");
+                                lock (cachedChannels)
+                                {
+                                    if (cachedChannels.Contains(task.Url))
+                                        continue;
+                                    cachedChannels.Add(task.Url);
+                                }
+                                task.FromCache = true;
+                                var cachePager = TryGetChannelCachePager(task, task.Url);
+                                if (cachePager != null)
+                                {
+                                    taskResults.Add(new SubscriptionTaskResult(task, cachePager, null));
+                                }
                             }
                         }
                         sw.Stop();
@@ -288,27 +300,8 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                 {
                     forkTask = new Task<SubscriptionTaskResult>(() =>
                     {
-                        if(task.FromPeek)
-                        {
-                            try
-                            {
-                                var peekResults = StatePlatform.PeekChannelContents(task.Client, task.Url, task.Type);
-                                var mostRecent = peekResults.FirstOrDefault();
-                                task.Sub.LastPeekVideo = mostRecent?.DateTime ?? DateTime.MinValue;
-                                task.Sub.SaveAsync();
-                                var cacheItems = peekResults.Where(x => x.DateTime != default(DateTime) && x.DateTime > task.Sub.LastVideoUpdate);
-                                foreach(var item in cacheItems)
-                                {
-                                    if (item.Author.Thumbnail == null || item.Author.Thumbnail.Length == 0)
-                                        item.Author.Thumbnail = task.Sub.Channel.Thumbnail;
-                                }
-                                StateCache.CacheContents(cacheItems, false);
-                            }
-                            catch(Exception ex)
-                            {
-                                Logger.e(nameof(SubscriptionsTaskFetchAlgorithm), $"Subscription peek [{task.Sub.Channel.Name}] failed", ex);
-                            }
-                        }
+                        if (task.FromPeek)
+                            PeekChannel(task);
 
                         lock (cachedChannels)
                         {
@@ -316,14 +309,14 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             {
                                 finished++;
                                 SetProgress(finished, forkTasks.Count);
-                                if (!cachedChannels.Contains(task.Url))
+                                if (cachedChannels.Contains(task.Url))
                                 {
                                     return new SubscriptionTaskResult(task, null, null);
                                 }
                                 else
                                 {
                                     cachedChannels.Add(task.Url);
-                                    return new SubscriptionTaskResult(task, StateCache.GetChannelCachePager(task.Url), null);
+                                    return new SubscriptionTaskResult(task, TryGetChannelCachePager(task, task.Url), null);
                                 }
                             }
                         }
@@ -389,7 +382,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             else
                             {
                                 Logger.i(nameof(StateSubscriptions), $"Channel {task.Sub.Channel.Name} failed, substituting with cache");
-                                pager = StateCache.GetChannelCachePager(task.Sub.Channel.Url);
+                                pager = TryGetChannelCachePager(task, task.Sub.Channel.Url);
                                 taskEx = ex;
                                 return new SubscriptionTaskResult(task, pager, taskEx);
                             }
@@ -403,13 +396,16 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                     TaskCompletionSource<SubscriptionTaskResult> source = new TaskCompletionSource<SubscriptionTaskResult>();
                     Action act = () =>
                     {
+                        if (task.FromPeek)
+                            PeekChannel(task);
+
                         lock (cachedChannels)
                         {
-                            if (task.FromCache)
+                            if (task.FromCache || task.FromPeek)
                             {
                                 finished++;
                                 SetProgress(finished, forkTasks.Count);
-                                if (!cachedChannels.Contains(task.Url))
+                                if (cachedChannels.Contains(task.Url))
                                 {
                                     source.SetResult(new SubscriptionTaskResult(task, null, null));
                                     return;
@@ -417,7 +413,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                                 else
                                 {
                                     cachedChannels.Add(task.Url);
-                                    source.SetResult(new SubscriptionTaskResult(task, StateCache.GetChannelCachePager(task.Url), null));
+                                    source.SetResult(new SubscriptionTaskResult(task, TryGetChannelCachePager(task, task.Url), null));
                                     return;
                                 }
                             }
@@ -486,7 +482,7 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
                             else
                             {
                                 Logger.i(nameof(StateSubscriptions), $"Channel {task.Sub.Channel.Name} failed, substituting with cache");
-                                pager = StateCache.GetChannelCachePager(task.Sub.Channel.Url);
+                                pager = TryGetChannelCachePager(task, task.Sub.Channel.Url);
                                 taskEx = ex;
                                 source.SetResult(new SubscriptionTaskResult(task, pager, taskEx));
                                 return;
@@ -500,6 +496,43 @@ namespace Grayjay.ClientServer.Subscriptions.Algorithms
             }
 
             return forkTasks;
+        }
+
+        //Peeked items newer than the last fetch go into the cache, which the task then serves like any cached channel
+        private static void PeekChannel(SubscriptionTask task)
+        {
+            try
+            {
+                var peekResults = StatePlatform.PeekChannelContents(task.Client, task.Url, task.Type);
+                var mostRecent = peekResults.FirstOrDefault();
+                task.Sub.LastPeekVideo = mostRecent?.DateTime ?? DateTime.MinValue;
+                task.Sub.SaveAsync();
+                var cacheItems = peekResults.Where(x => x.DateTime != default(DateTime) && x.DateTime > task.Sub.LastVideoUpdate);
+                foreach(var item in cacheItems)
+                {
+                    if (item.Author.Thumbnail == null || item.Author.Thumbnail.Length == 0)
+                        item.Author.Thumbnail = task.Sub.Channel.Thumbnail;
+                }
+                StateCache.CacheContents(cacheItems, false);
+            }
+            catch(Exception ex)
+            {
+                Logger.e(nameof(SubscriptionsTaskFetchAlgorithm), $"Subscription peek [{task.Sub.Channel.Name}] failed", ex);
+            }
+        }
+
+        //The cache pager reads its first page right away; a bad row must not fail the refresh or leave a pooled task unfinished
+        private static IPager<PlatformContent> TryGetChannelCachePager(SubscriptionTask task, string channelUrl)
+        {
+            try
+            {
+                return StateCache.GetChannelCachePager(channelUrl);
+            }
+            catch (Exception ex)
+            {
+                Logger.e(nameof(StateSubscriptions), $"Subscription cache read [{task.Sub.Channel.Name}] failed", ex);
+                return null;
+            }
         }
 
         public abstract List<SubscriptionTask> GetSubscriptionTasks(Dictionary<Subscription, List<string>> subs);

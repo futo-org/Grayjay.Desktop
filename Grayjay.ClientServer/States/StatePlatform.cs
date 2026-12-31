@@ -192,6 +192,13 @@ namespace Grayjay.Desktop.POC.Port.States
         }
 
 
+        public static void WarmUpPlayback()
+        {
+            var lastUrl = StateHistory.GetHistoryPager().GetResults().FirstOrDefault()?.Video?.Url;
+            if (lastUrl != null)
+                GetContentClientOrNull(lastUrl)?.FromPool(_mainClientPool).EnsureEnabled();
+        }
+
         public static IPlatformContentDetails GetContentDetails(string url)
         {
             if (REGEX_PAGER_REF.IsMatch(url))
@@ -620,10 +627,10 @@ namespace Grayjay.Desktop.POC.Port.States
         }
 
 
-        public static PlaybackTracker GetPlaybackTracker(string url)
+        public static PlaybackTracker? GetPlaybackTracker(string url)
         {
             var baseClient = GetContentClientOrNull(url);
-            if (baseClient == null)
+            if (baseClient?.Capabilities.HasGetPlaybackTracker != true)
                 return null;
             return baseClient.FromPool(_trackerClientPool).GetPlaybackTracker(url);
         }

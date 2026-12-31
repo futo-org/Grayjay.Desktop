@@ -10,6 +10,46 @@ public class VideoRequestOrderTests
 {
     private const string VideoUrl = "https://test/video";
 
+    private sealed class OwnedClient : IDisposable
+    {
+        public int Disposals { get; private set; }
+        public void Dispose() => Disposals++;
+    }
+
+    [TestMethod]
+    public void ReplacedRecoveryClientIsDisposedButSupersededLoadKeepsItsOwnership()
+    {
+        var state = new DetailsController.DetailsState();
+        var first = new OwnedClient();
+        var stale = new OwnedClient();
+        var next = new OwnedClient();
+        Begin(state, 10);
+        Assert.IsTrue(state.TryCommitVideoLoad(10, new PlatformVideoDetails { Url = VideoUrl }, null, null, out _, first));
+        Begin(state, 11);
+        Assert.IsFalse(state.TryCommitVideoLoad(10, null, null, null, out _, stale));
+        Assert.AreEqual(0, first.Disposals);
+        Assert.AreEqual(0, stale.Disposals);
+        Assert.IsTrue(state.TryCommitVideoLoad(11, new PlatformVideoDetails { Url = VideoUrl }, null, null, out _, next));
+        Assert.AreEqual(1, first.Disposals);
+        state.CloseVideo(10);
+        Assert.AreEqual(0, next.Disposals);
+        state.CloseVideo(12);
+        state.Dispose();
+        Assert.AreEqual(1, next.Disposals);
+    }
+
+    [TestMethod]
+    public void WindowDisposeReleasesRecoveryClientExactlyOnce()
+    {
+        var state = new DetailsController.DetailsState();
+        var client = new OwnedClient();
+        Begin(state, 10);
+        Assert.IsTrue(state.TryCommitVideoLoad(10, new PlatformVideoDetails { Url = VideoUrl }, null, null, out _, client));
+        state.Dispose();
+        state.Dispose();
+        Assert.AreEqual(1, client.Disposals);
+    }
+
     private static void Begin(DetailsController.DetailsState state, long requestId)
     {
         Assert.IsTrue(state.TryBeginVideoLoad(requestId, out _));

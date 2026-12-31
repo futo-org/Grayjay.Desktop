@@ -16,6 +16,7 @@ namespace Grayjay.ClientServer.Sabr
         public required UMPFormat[] VideoFormats { get; init; }
         public required UMPFormat[] AudioFormats { get; init; }
         public string? PoToken { get; init; }
+        public Func<string, Task<SabrStreamSpec?>>? ReloadSource { get; init; }
         public IRequestModifier? RequestModifier { get; init; }
         public int ClientName { get; init; } = 1;
         public string ClientVersion { get; init; } = "";
@@ -40,7 +41,7 @@ namespace Grayjay.ClientServer.Sabr
             IsLive,
             DurationUs,
             OwnsHttpClient,
-            RequestModifier);
+            RequestModifier, ReloadSource);
 
         public static HttpClient CreateDefaultHttpClient()
         {
@@ -73,6 +74,11 @@ namespace Grayjay.ClientServer.Sabr
                 VideoFormats = videoFormats ?? source.VideoFormats,
                 AudioFormats = audioFormats ?? source.AudioFormats,
                 PoToken = source.PoToken,
+                ReloadSource = source.HasReloadedSource ? async context =>
+                {
+                    var updated = await source.GetReloadedSource(context);
+                    return updated == null ? null : FromSource(updated, httpClientFactory);
+                } : null,
                 RequestModifier = source.HasRequestModifier ? source.GetRequestModifier() : null,
                 ClientName = source.ClientName,
                 ClientVersion = source.ClientVersion,

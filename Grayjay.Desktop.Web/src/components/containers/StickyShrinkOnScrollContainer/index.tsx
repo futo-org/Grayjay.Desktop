@@ -1,4 +1,4 @@
-import { Component, createSignal, onCleanup, onMount, JSX, untrack, createEffect, Accessor, createMemo } from "solid-js";
+import { Component, createSignal, on, onCleanup, onMount, JSX, untrack, createEffect, Accessor, createMemo } from "solid-js";
 import styles from './index.module.css';
 import { ShrinkProgressContext } from "../../../contexts/ShrinkProgress";
 
@@ -34,9 +34,7 @@ const StickyShrinkOnScrollContainer: Component<StickyShrinkOnScrollContainerProp
         handleScroll();
     });
 
-    createEffect(() => {
-        setHeight(props.maximumHeight);
-    });
+    createEffect(on([() => props.minimumHeight, () => props.maximumHeight, () => props.sticky], handleScroll));
 
     onMount(() => {
         resizeObserver.observe(props.outerContainerRef!);

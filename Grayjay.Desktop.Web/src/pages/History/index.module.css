@@ -77,3 +77,15 @@
     background-color:#2e2e2e;
     outline: unset;
 }
+
+.liveBadge {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: red;
+    color: #FFF;
+    font-family: Inter;
+    font-size: 12px;
+}
